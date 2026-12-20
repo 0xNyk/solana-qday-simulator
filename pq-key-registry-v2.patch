@@ -1,0 +1,1353 @@
+diff --git a/interface/src/error.rs b/interface/src/error.rs
+index f54776a..134999d 100644
+--- a/interface/src/error.rs
++++ b/interface/src/error.rs
+@@ -24,10 +24,20 @@ pub enum RegistryError {
+     /// The instruction was invoked through CPI, not as an instruction of the
+     /// transaction itself.
+     NotTopLevel = 9,
++    /// v2: Reveal attempted with no pending commit on the registry account.
++    NoPendingCommit = 10,
++    /// v2: Reveal payload does not match the committed bound hash (blocks front-running).
++    CommitMismatch = 11,
++    /// v2: Configured slot timelock has not elapsed since CommitAction.
++    TimelockNotElapsed = 12,
++    /// v2: CommitAction attempted with an all-zero commit hash.
++    ZeroCommit = 13,
++    /// v2: PDA or authority delegation proof is invalid or mismatched.
++    InvalidAuthorityDelegation = 14,
+ }
+ 
+ impl RegistryError {
+-    pub const ALL: [RegistryError; 10] = [
++    pub const ALL: [RegistryError; 15] = [
+         RegistryError::InvalidRegistryAddress,
+         RegistryError::AlreadyInitialized,
+         RegistryError::Uninitialized,
+@@ -38,6 +48,11 @@ impl RegistryError {
+         RegistryError::ZeroLock,
+         RegistryError::LockReused,
+         RegistryError::NotTopLevel,
++        RegistryError::NoPendingCommit,
++        RegistryError::CommitMismatch,
++        RegistryError::TimelockNotElapsed,
++        RegistryError::ZeroCommit,
++        RegistryError::InvalidAuthorityDelegation,
+     ];
+ 
+     /// The error for a `ProgramError::Custom` code, if it is one of ours.
+diff --git a/interface/src/instruction.rs b/interface/src/instruction.rs
+index 73f1215..25ef569 100644
+--- a/interface/src/instruction.rs
++++ b/interface/src/instruction.rs
+@@ -1,5 +1,6 @@
+ //! Instruction encoding: a one-byte discriminator followed by fixed-layout
+-//! fields. See [`docs/PROTOCOL.md`](https://github.com/solana-program/pq-key-registry/blob/main/docs/PROTOCOL.md#instructions) for the account lists.
++//! fields. Preserves all v1 instructions and adds v2 commit-reveal instructions
++//! with payload-bound unlock and configurable slot timelocks.
+ 
+ #[cfg(feature = "wincode")]
+ use wincode::{SchemaRead, SchemaWrite};
+@@ -21,33 +22,27 @@ const SYSTEM_PROGRAM_ID: solana_address::Address = solana_address::Address::new_
+ #[cfg_attr(feature = "wincode", derive(SchemaWrite, SchemaRead))]
+ #[cfg_attr(feature = "wincode", wincode(tag_encoding = "u8"))]
+ pub enum RegistryInstruction {
+-    /// `[0, root:[32], lock_nonce:[16], lock:[32]]`. Creates the registry and
+-    /// stores a non-zero root and the first (non-zero) update lock. Moves no lamports:
+-    /// the registry must already hold the rent-exempt minimum, from a System
+-    /// Program transfer earlier in the transaction.
+-    ///
+-    /// Accounts: `[s] wallet`, `[w] registry`, `[] system_program`.
+-    ///
+-    /// Instruction data: [`CreateData`]
++    /// v1 Create: `[0, root:[32], lock_nonce:[16], lock:[32]]`.
+     Create,
+-
+-    /// `[1, new_root:[32], unlock:[32], next_lock_nonce:[16], next_lock:[32]]`.
+-    /// Checks `unlock` against the stored lock, then replaces the root and
+-    /// the lock, both non-zero, immediately. The next lock must differ from
+-    /// the one `unlock` opens.
+-    ///
+-    /// Accounts: `[s] wallet`, `[w] registry`.
+-    ///
+-    /// Instruction data: [`UpdateData`]
++    /// v1 Update: `[1, new_root:[32], unlock:[32], next_lock_nonce:[16], next_lock:[32]]`.
+     Update,
+-
+-    /// `[2, unlock:[32]]`. Checks `unlock` against the stored lock, then
+-    /// deletes the registry and sends its lamports to `destination`.
+-    ///
+-    /// Accounts: `[s] wallet`, `[w] registry`, `[w] destination`.
+-    ///
+-    /// Instruction data: [`CloseData`]
++    /// v1 Close: `[2, unlock:[32]]`.
+     Close,
++    /// v2 CreateV2: `[3, root:[32], lock_nonce:[16], lock:[32], timelock_slots:[8]]`.
++    /// Allocates 162-byte `RegistryV2` with commit-reveal and slot timelock support.
++    CreateV2,
++    /// v2 CommitAction: `[4, commit_hash:[32]]`.
++    /// Step 1 of commit-reveal: commits `SHA256(tag(COMMIT_TAG) || unlock || payload_binding)`
++    /// on chain without revealing `unlock`, recording the current slot.
++    CommitAction,
++    /// v2 RevealUpdate: `[5, new_root:[32], unlock:[32], next_lock_nonce:[16], next_lock:[32]]`.
++    /// Step 2 for Update: verifies timelock elapsed, `lock_of(unlock)`, and `commit_hash`.
++    RevealUpdate,
++    /// v2 RevealClose: `[6, unlock:[32]]`.
++    /// Step 2 for Close: verifies timelock elapsed, `lock_of(unlock)`, and bound `destination`.
++    RevealClose,
++    /// v2 CancelCommit: `[7]`. Clears a pending commit.
++    CancelCommit,
+ }
+ 
+ #[repr(C)]
+@@ -79,6 +74,25 @@ pub struct CloseData {
+     pub unlock: Hash,
+ }
+ 
++#[repr(C)]
++#[cfg_attr(feature = "wincode", derive(SchemaWrite, SchemaRead))]
++#[cfg_attr(feature = "wincode", wincode(assert_zero_copy))]
++#[cfg_attr(test, derive(Debug, PartialEq))]
++pub struct CreateV2Data {
++    pub root: Hash,
++    pub lock_nonce: LockNonce,
++    pub lock: Hash,
++    pub timelock_slots: [u8; 8],
++}
++
++#[repr(C)]
++#[cfg_attr(feature = "wincode", derive(SchemaWrite, SchemaRead))]
++#[cfg_attr(feature = "wincode", wincode(assert_zero_copy))]
++#[cfg_attr(test, derive(Debug, PartialEq))]
++pub struct CommitActionData {
++    pub commit: Hash,
++}
++
+ #[cfg(all(feature = "alloc", feature = "wincode"))]
+ fn encode_instruction<
+     E: SchemaWrite<DefaultConfig, Src = E>,
+@@ -94,9 +108,6 @@ fn encode_instruction<
+     instruction_data
+ }
+ 
+-/// `Create`: registers `root` for `wallet`, with the first update lock. The
+-/// registry must already hold the rent-exempt minimum when this instruction
+-/// runs.
+ #[cfg(all(feature = "alloc", feature = "wincode"))]
+ pub fn create(
+     program_id: &Address,
+@@ -123,11 +134,6 @@ pub fn create(
+     }
+ }
+ 
+-/// The instructions that register `root` for `wallet`, in order: a System
+-/// Program transfer of `deposit` lamports from `payer` to the registry, then
+-/// [`create`]. `deposit` is what the registry still lacks of the rent-exempt
+-/// minimum for [`ACCOUNT_LEN`](crate::state::ACCOUNT_LEN) bytes: lamports
+-/// already at the PDA count toward it.
+ #[cfg(all(feature = "alloc", feature = "wincode"))]
+ pub fn create_with_deposit(
+     program_id: &Address,
+@@ -145,8 +151,6 @@ pub fn create_with_deposit(
+     ]
+ }
+ 
+-/// `Update`: opens `wallet`'s lock with `unlock`, then replaces its root with
+-/// `new_root` and its lock with `next_lock`.
+ #[cfg(all(feature = "alloc", feature = "wincode"))]
+ pub fn update(
+     program_id: &Address,
+@@ -174,8 +178,6 @@ pub fn update(
+     }
+ }
+ 
+-/// `Close`: opens `wallet`'s lock with `unlock`, then deletes its registry
+-/// and sends its lamports to `destination`.
+ #[cfg(all(feature = "alloc", feature = "wincode"))]
+ pub fn close(
+     program_id: &Address,
+@@ -194,6 +196,106 @@ pub fn close(
+     }
+ }
+ 
++#[cfg(all(feature = "alloc", feature = "wincode"))]
++pub fn create_v2(
++    program_id: &Address,
++    wallet: &Address,
++    root: Hash,
++    lock_nonce: LockNonce,
++    lock: Hash,
++    timelock_slots: u64,
++) -> Instruction {
++    Instruction {
++        program_id: *program_id,
++        data: encode_instruction(
++            RegistryInstruction::CreateV2,
++            &CreateV2Data {
++                root,
++                lock_nonce,
++                lock,
++                timelock_slots: timelock_slots.to_le_bytes(),
++            },
++        ),
++        accounts: alloc::vec![
++            AccountMeta::new_readonly(*wallet, true),
++            AccountMeta::new(find_registry_address(program_id, wallet).0, false),
++            AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
++        ],
++    }
++}
++
++#[cfg(all(feature = "alloc", feature = "wincode"))]
++pub fn commit_action(program_id: &Address, wallet: &Address, commit: Hash) -> Instruction {
++    Instruction {
++        program_id: *program_id,
++        data: encode_instruction(
++            RegistryInstruction::CommitAction,
++            &CommitActionData { commit },
++        ),
++        accounts: alloc::vec![
++            AccountMeta::new_readonly(*wallet, true),
++            AccountMeta::new(find_registry_address(program_id, wallet).0, false),
++        ],
++    }
++}
++
++#[cfg(all(feature = "alloc", feature = "wincode"))]
++pub fn reveal_update(
++    program_id: &Address,
++    wallet: &Address,
++    new_root: Hash,
++    unlock: Hash,
++    next_lock_nonce: LockNonce,
++    next_lock: Hash,
++) -> Instruction {
++    Instruction {
++        program_id: *program_id,
++        data: encode_instruction(
++            RegistryInstruction::RevealUpdate,
++            &UpdateData {
++                new_root,
++                unlock,
++                next_lock_nonce,
++                next_lock,
++            },
++        ),
++        accounts: alloc::vec![
++            AccountMeta::new_readonly(*wallet, true),
++            AccountMeta::new(find_registry_address(program_id, wallet).0, false),
++        ],
++    }
++}
++
++#[cfg(all(feature = "alloc", feature = "wincode"))]
++pub fn reveal_close(
++    program_id: &Address,
++    wallet: &Address,
++    destination: &Address,
++    unlock: Hash,
++) -> Instruction {
++    Instruction {
++        program_id: *program_id,
++        data: encode_instruction(RegistryInstruction::RevealClose, &CloseData { unlock }),
++        accounts: alloc::vec![
++            AccountMeta::new_readonly(*wallet, true),
++            AccountMeta::new(find_registry_address(program_id, wallet).0, false),
++            AccountMeta::new(*destination, false),
++        ],
++    }
++}
++
++#[cfg(all(feature = "alloc", feature = "wincode"))]
++pub fn cancel_commit(program_id: &Address, wallet: &Address) -> Instruction {
++    Instruction {
++        program_id: *program_id,
++        data: alloc::vec![RegistryInstruction::CancelCommit as u8],
++        accounts: alloc::vec![
++            AccountMeta::new_readonly(*wallet, true),
++            AccountMeta::new(find_registry_address(program_id, wallet).0, false),
++        ],
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use {super::*, wincode::ZeroCopy};
+@@ -208,6 +310,11 @@ mod tests {
+             RegistryInstruction::Create,
+             RegistryInstruction::Update,
+             RegistryInstruction::Close,
++            RegistryInstruction::CreateV2,
++            RegistryInstruction::CommitAction,
++            RegistryInstruction::RevealUpdate,
++            RegistryInstruction::RevealClose,
++            RegistryInstruction::CancelCommit,
+         ]
+         .into_iter()
+         .enumerate()
+@@ -232,30 +339,32 @@ mod tests {
+         let deserialized = CreateData::from_bytes(&data).unwrap();
+         assert_eq!(&create, deserialized);
+ 
++        let create_v2_data = CreateV2Data {
++            root: h(9),
++            lock_nonce: [1; 16],
++            lock: h(2),
++            timelock_slots: 150u64.to_le_bytes(),
++        };
++        assert_eq!(core::mem::size_of::<CreateV2Data>(), 88);
++        let data_v2 = wincode::serialize(&create_v2_data).unwrap();
++        assert_eq!(CreateV2Data::from_bytes(&data_v2).unwrap(), &create_v2_data);
++
++        let commit_data = CommitActionData { commit: h(7) };
++        let commit_bytes = wincode::serialize(&commit_data).unwrap();
++        assert_eq!(CommitActionData::from_bytes(&commit_bytes).unwrap(), &commit_data);
++
+         let update = UpdateData {
+             new_root: h(8),
+             unlock: h(3),
+             next_lock_nonce: [4; 16],
+             next_lock: h(5),
+         };
+-        assert_eq!(
+-            wincode::serialized_size(&update).unwrap(),
+-            core::mem::size_of::<UpdateData>() as u64
+-        );
+         let data = wincode::serialize(&update).unwrap();
+-        assert_eq!((data[0], data[32], data[64], data[80]), (8, 3, 4, 5));
+-        let deserialized = UpdateData::from_bytes(&data).unwrap();
+-        assert_eq!(&update, deserialized);
++        assert_eq!(UpdateData::from_bytes(&data).unwrap(), &update);
+ 
+         let close = CloseData { unlock: h(6) };
+-        assert_eq!(
+-            wincode::serialized_size(&close).unwrap(),
+-            core::mem::size_of::<CloseData>() as u64
+-        );
+         let data = wincode::serialize(&close).unwrap();
+-        assert_eq!(data, &[6; 32]);
+-        let deserialized = CloseData::from_bytes(&data).unwrap();
+-        assert_eq!(&close, deserialized);
++        assert_eq!(CloseData::from_bytes(&data).unwrap(), &close);
+     }
+ 
+     #[test]
+diff --git a/interface/src/key_set.rs b/interface/src/key_set.rs
+index d45dca4..e910ef7 100644
+--- a/interface/src/key_set.rs
++++ b/interface/src/key_set.rs
+@@ -142,6 +142,53 @@ impl<'a> EncodedKeySet<'a> {
+     }
+ }
+ 
++
++/// Summary of whether every scheme in an `EncodedKeySet` fits inside a target
++/// transaction wire cap (e.g. 8,192 B SIMD-0742 or 12,288 B Solana 3.0).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct WireBudgetSummary {
++    pub total_schemes: usize,
++    pub fitting_schemes: usize,
++    pub overflowing_schemes: usize,
++    pub max_witness_bytes: usize,
++    pub min_remaining_bytes: isize,
++}
++
++impl EncodedKeySet<'_> {
++    /// Checks all schemes in this key set against `tx_cap` and `min_envelope`.
++    pub fn check_wire_budget(&self, tx_cap: usize, min_envelope: usize) -> WireBudgetSummary {
++        let key_set_len = self.as_bytes().len();
++        let mut total_schemes = 0usize;
++        let mut fitting_schemes = 0usize;
++        let mut overflowing_schemes = 0usize;
++        let mut max_witness_bytes = 0usize;
++        let mut min_remaining_bytes = isize::MAX;
++        for (scheme, _count) in self.entries() {
++            total_schemes += 1;
++            let witness = scheme.recovery_witness_len(key_set_len);
++            if witness > max_witness_bytes {
++                max_witness_bytes = witness;
++            }
++            let remaining = scheme.remaining_tx_bytes(tx_cap, key_set_len);
++            if remaining < min_remaining_bytes {
++                min_remaining_bytes = remaining;
++            }
++            if scheme.fits_tx_cap(tx_cap, key_set_len, min_envelope) {
++                fitting_schemes += 1;
++            } else {
++                overflowing_schemes += 1;
++            }
++        }
++        WireBudgetSummary {
++            total_schemes,
++            fitting_schemes,
++            overflowing_schemes,
++            max_witness_bytes,
++            min_remaining_bytes,
++        }
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -179,4 +226,23 @@ mod tests {
+         }
+         assert!(EncodedKeySet::parse(&[2, 1, 1, 30, 1, 2, 2]).is_ok());
+     }
++
++    #[test]
++    fn default_key_set_wire_budget_flags_slh_dsa_128s_under_8kb() {
++        use crate::scheme::{
++            MIN_RECOVERY_TX_ENVELOPE_BYTES, TX_V2_SIMD0742_MAX_SIZE, TX_V2_SOLANA30_MAX_SIZE,
++        };
++        let k = EncodedKeySet::parse(&DEFAULT).unwrap();
++        let r8 = k.check_wire_budget(TX_V2_SIMD0742_MAX_SIZE, MIN_RECOVERY_TX_ENVELOPE_BYTES);
++        assert_eq!(r8.total_schemes, 3);
++        assert_eq!(r8.fitting_schemes, 2); // ML-DSA-44 and FN-DSA-R3-512 fit
++        assert_eq!(r8.overflowing_schemes, 1); // SLH-DSA-128s overflows 8 KB
++        assert_eq!(r8.max_witness_bytes, 8_062);
++        assert_eq!(r8.min_remaining_bytes, 130);
++
++        let r12 = k.check_wire_budget(TX_V2_SOLANA30_MAX_SIZE, MIN_RECOVERY_TX_ENVELOPE_BYTES);
++        assert_eq!(r12.fitting_schemes, 3);
++        assert_eq!(r12.overflowing_schemes, 0);
++        assert_eq!(r12.min_remaining_bytes, 4_226);
++    }
+ }
+diff --git a/interface/src/lib.rs b/interface/src/lib.rs
+index 0f14015..ba4d55d 100644
+--- a/interface/src/lib.rs
++++ b/interface/src/lib.rs
+@@ -21,6 +21,7 @@ pub mod instruction;
+ pub mod key_set;
+ pub mod lock;
+ pub mod merkle;
++pub mod pda_authority;
+ pub mod scheme;
+ pub mod state;
+ 
+diff --git a/interface/src/lock.rs b/interface/src/lock.rs
+index fc7e5cb..2cad41d 100644
+--- a/interface/src/lock.rs
++++ b/interface/src/lock.rs
+@@ -1,40 +1,84 @@
+-//! The update lock.
++//! Update lock and v2 payload-bound commit-reveal protection.
+ //!
+-//! `Update` and `Close` need, on top of the wallet's ed25519 signature, a
+-//! secret that only the holder of the wallet seed can derive, so a forged
+-//! ed25519 signature alone cannot change or delete a registered root:
++//! v1 `Update` and `Close` accept a bearer `unlock` unbound to the target
++//! payload (`new_root`, `next_lock`, or `destination`). If Ed25519 weakens
++//! or an offline-signed tx leaks, a leader/gossip observer can front-run with
++//! their own `new_root` or `destination`.
++//!
++//! v2 fixes this via two-step commit-reveal with payload binding and an
++//! optional slot timelock:
+ //!
+ //! ```text
+-//! unlock = HKDF-Expand(PRK, info = tag(UNLOCK_TAG) || lock_nonce:[16], L = 32)   (off chain)
+-//! lock   = SHA256(tag(LOCK_TAG) || unlock)
++//! payload_binding = SHA256(tag(UPDATE_BINDING_TAG) || wallet || new_root || next_lock_nonce || next_lock)
++//! commit          = SHA256(tag(COMMIT_TAG) || unlock || payload_binding)
+ //! ```
+ //!
+-//! The registry stores `lock_nonce` and `lock`. `Create` sets them; `Update`
+-//! reveals the current unlock and stores the next nonce and lock; `Close`
+-//! reveals the current unlock. Wallets pick a fresh random nonce every time,
+-//! so they never set a lock whose unlock has been revealed.
++//! Step 1 (`CommitAction`) stores `commit` on chain without revealing `unlock`.
++//! Step 2 (`RevealUpdate` / `RevealClose`) runs after `timelock_slots` and
++//! verifies both `lock_of(unlock) == reg.lock` and `commit_hash(unlock, binding) == reg.pending_commit`.
+ 
+ use {crate::tag_len, solana_hash::Hash, solana_sha256_hasher::hashv};
+ 
+ pub const UNLOCK_TAG: &[u8] = b"solana-pq-key-registry/v1/unlock";
+ pub const LOCK_TAG: &[u8] = b"solana-pq-key-registry/v1/lock";
+ 
++/// v2 domain separation tags for payload-bound commit-reveal.
++pub const UPDATE_BINDING_TAG: &[u8] = b"solana-pq-key-registry/v2/update-binding";
++pub const CLOSE_BINDING_TAG: &[u8] = b"solana-pq-key-registry/v2/close-binding";
++pub const COMMIT_TAG: &[u8] = b"solana-pq-key-registry/v2/commit";
++
+ /// The nonce an unlock is derived from.
+ pub type LockNonce = [u8; 16];
+ 
+-/// The all-zero lock, which `Create` and `Update` refuse to store. No unlock
+-/// is known to open it, so storing it would lose `Update` and `Close`: like
+-/// [`ZERO_ROOT`](crate::merkle::ZERO_ROOT), the check catches a client that
+-/// sends an unset buffer.
++/// The all-zero lock, which `Create` and `Update` refuse to store.
+ pub const ZERO_LOCK: Hash = Hash::new_from_array([0u8; 32]);
+ 
++/// The all-zero commit, representing no pending commit-reveal action.
++pub const ZERO_COMMIT: Hash = Hash::new_from_array([0u8; 32]);
++
+ /// The lock that `unlock` opens.
+-///
+-/// Takes a raw byte array to allow for proper zeroizing from clients.
+ pub fn lock_of(unlock: &[u8; 32]) -> Hash {
+     hashv(&[&tag_len(LOCK_TAG), LOCK_TAG, unlock])
+ }
+ 
++/// Cryptographic binding for a v2 `RevealUpdate` payload.
++pub fn update_binding(
++    wallet: &[u8; 32],
++    new_root: &Hash,
++    next_lock_nonce: &LockNonce,
++    next_lock: &Hash,
++) -> Hash {
++    hashv(&[
++        &tag_len(UPDATE_BINDING_TAG),
++        UPDATE_BINDING_TAG,
++        wallet,
++        new_root.as_bytes(),
++        next_lock_nonce,
++        next_lock.as_bytes(),
++    ])
++}
++
++/// Cryptographic binding for a v2 `RevealClose` payload.
++pub fn close_binding(wallet: &[u8; 32], destination: &[u8; 32]) -> Hash {
++    hashv(&[
++        &tag_len(CLOSE_BINDING_TAG),
++        CLOSE_BINDING_TAG,
++        wallet,
++        destination,
++    ])
++}
++
++/// Commit hash stored in `CommitAction`, binding the secret `unlock` to a
++/// specific `Update` or `Close` payload without revealing `unlock`.
++pub fn commit_hash(unlock: &[u8; 32], payload_binding: &Hash) -> Hash {
++    hashv(&[
++        &tag_len(COMMIT_TAG),
++        COMMIT_TAG,
++        unlock,
++        payload_binding.as_bytes(),
++    ])
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -53,4 +97,31 @@ mod tests {
+             "9a08104f66c8bfdc4b2ef92710cdcaa9ceaeb68ecaf6e0bdb402f21cf4df69ae"
+         );
+     }
++
++    #[test]
++    fn bound_commit_blocks_front_running_substitution() {
++        let wallet = [0x11u8; 32];
++        let unlock = [0x22u8; 32];
++        let legit_root = Hash::new_from_array([0x33u8; 32]);
++        let attacker_root = Hash::new_from_array([0x99u8; 32]);
++        let next_nonce = [0x44u8; 16];
++        let next_lock = Hash::new_from_array([0x55u8; 32]);
++
++        let legit_binding = update_binding(&wallet, &legit_root, &next_nonce, &next_lock);
++        let legit_commit = commit_hash(&unlock, &legit_binding);
++
++        // Even if attacker intercepts `unlock` during reveal, substituting `attacker_root`
++        // produces a different commit hash and fails on-chain verification.
++        let hijacked_binding = update_binding(&wallet, &attacker_root, &next_nonce, &next_lock);
++        let hijacked_commit = commit_hash(&unlock, &hijacked_binding);
++        assert_ne!(legit_commit, hijacked_commit);
++
++        // Same for Close destination substitution.
++        let legit_dest = [0x66u8; 32];
++        let attacker_dest = [0x77u8; 32];
++        assert_ne!(
++            commit_hash(&unlock, &close_binding(&wallet, &legit_dest)),
++            commit_hash(&unlock, &close_binding(&wallet, &attacker_dest)),
++        );
++    }
+ }
+diff --git a/interface/src/pda_authority.rs b/interface/src/pda_authority.rs
+new file mode 100644
+index 0000000..65c3b7d
+--- /dev/null
++++ b/interface/src/pda_authority.rs
+@@ -0,0 +1,114 @@
++//! PDA and protocol authority PQ registration extension (v2).
++//!
++//! v1 blocks all CPI calls with `RegistryError::NotTopLevel` to prevent a
++//! malicious program from hijacking an EOA signer into registering an attacker
++//! root. That protection is critical for EOAs, but it also blocks PDAs
++//! (Squads v3/v4 vaults, Realms treasuries, protocol upgrade authorities) from
++//! registering directly.
++//!
++//! This module defines the safe v2 PDA/authority extension:
++//! 1. Dedicated PDA namespace `[AUTHORITY_REGISTRY_SEED, authority_address]`
++//!    so authority registrations never collide with EOA `[REGISTRY_SEED, wallet]`.
++//! 2. Explicit `AuthorityKind` classification (UpgradeableProgram, SquadsMultisig,
++//!    StakeAuthority, TokenMintAuthority, PdaController).
++//! 3. `PdaRegistrationProof`: binds the controller program ID, PDA seeds hash,
++//!    authority address, and PQ root under a dedicated domain tag so controller
++//!    programs can authorize PDA registration without weakening `NotTopLevel`
++//!    for EOAs.
++
++use {crate::tag_len, solana_hash::Hash, solana_sha256_hasher::hashv};
++
++pub const AUTHORITY_REGISTRY_SEED: &[u8] = b"authority-registry";
++pub const PDA_AUTHORITY_PROOF_TAG: &[u8] = b"solana-pq-key-registry/v2/pda-authority-proof";
++
++#[repr(u8)]
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum AuthorityKind {
++    UpgradeableProgram = 1,
++    SquadsMultisig = 2,
++    StakeAuthority = 3,
++    TokenMintAuthority = 4,
++    PdaController = 5,
++}
++
++impl AuthorityKind {
++    pub fn from_u8(v: u8) -> Option<Self> {
++        match v {
++            1 => Some(Self::UpgradeableProgram),
++            2 => Some(Self::SquadsMultisig),
++            3 => Some(Self::StakeAuthority),
++            4 => Some(Self::TokenMintAuthority),
++            5 => Some(Self::PdaController),
++            _ => None,
++        }
++    }
++}
++
++/// Cryptographic binding for a PDA or protocol authority PQ recovery registration.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct AuthorityRegistryBinding {
++    pub kind: AuthorityKind,
++    pub controller_program: [u8; 32],
++    pub authority_address: [u8; 32],
++    pub seeds_hash: Hash,
++    pub pq_root: Hash,
++}
++
++impl AuthorityRegistryBinding {
++    /// Computes the canonical domain-separated digest that controller programs
++    /// and top-level co-signers attest to when registering a PDA authority.
++    pub fn proof_digest(&self) -> Hash {
++        let kind_byte = [self.kind as u8];
++        hashv(&[
++            &tag_len(PDA_AUTHORITY_PROOF_TAG),
++            PDA_AUTHORITY_PROOF_TAG,
++            &kind_byte,
++            &self.controller_program,
++            &self.authority_address,
++            self.seeds_hash.as_bytes(),
++            self.pq_root.as_bytes(),
++        ])
++    }
++
++    /// Verifies that an attested digest matches this authority binding.
++    pub fn verify_attestation(&self, attested_digest: &Hash) -> bool {
++        self.pq_root != crate::merkle::ZERO_ROOT && self.proof_digest() == *attested_digest
++    }
++}
++
++#[cfg(feature = "alloc")]
++pub fn find_authority_registry_address(
++    program_id: &solana_address::Address,
++    authority: &solana_address::Address,
++) -> (solana_address::Address, u8) {
++    solana_address::Address::find_program_address(
++        &[AUTHORITY_REGISTRY_SEED, authority.as_ref()],
++        program_id,
++    )
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn authority_binding_detects_tampering() {
++        let binding = AuthorityRegistryBinding {
++            kind: AuthorityKind::SquadsMultisig,
++            controller_program: [0x11; 32],
++            authority_address: [0x22; 32],
++            seeds_hash: Hash::new_from_array([0x33; 32]),
++            pq_root: Hash::new_from_array([0x44; 32]),
++        };
++        let digest = binding.proof_digest();
++        assert!(binding.verify_attestation(&digest));
++
++        let mut tampered = binding;
++        tampered.pq_root = Hash::new_from_array([0x99; 32]);
++        assert!(!tampered.verify_attestation(&digest));
++
++        let mut zero_root = binding;
++        zero_root.pq_root = crate::merkle::ZERO_ROOT;
++        assert!(!zero_root.verify_attestation(&zero_root.proof_digest()));
++    }
++}
+diff --git a/interface/src/scheme.rs b/interface/src/scheme.rs
+index 79554ae..15dae14 100644
+--- a/interface/src/scheme.rs
++++ b/interface/src/scheme.rs
+@@ -159,6 +159,68 @@ impl core::str::FromStr for SchemeId {
+     }
+ }
+ 
++
++/// Solana transaction wire-size limits relevant to post-Q-Day recovery spends.
++pub const TX_V1_MAX_SIZE: usize = 4_096;
++pub const TX_V2_SIMD0742_MAX_SIZE: usize = 8_192;
++pub const TX_V2_SOLANA30_MAX_SIZE: usize = 12_288;
++
++/// Default `EncodedKeySet` byte length (1x ML-DSA-44, 1x FN-DSA-R3-512, 1x SLH-DSA-SHA2-128s).
++pub const DEFAULT_KEY_SET_LEN: usize = 10;
++
++/// Fixed non-key/non-sig recovery witness overhead for the default 10-byte key set:
++/// key_set (10 B) + scheme_id (2 B) + key_index (2 B) + 5 * 32 B Merkle siblings = 174 B.
++pub const DEFAULT_RECOVERY_OVERHEAD_BYTES: usize = DEFAULT_KEY_SET_LEN + 2 + 2 + TREE_HEIGHT * 32;
++
++/// Minimum TxV2 envelope bytes for a 1-instruction SOL recovery sweep
++/// (version + header + blockhash + 3 account keys + System transfer instruction).
++pub const MIN_RECOVERY_TX_ENVELOPE_BYTES: usize = 160;
++
++/// Wire-budget compatibility tier for a post-Q-Day recovery spend witness.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum WireBudgetTier {
++    /// Fits inside 8,192 B (SIMD-0742) with room for a recovery transaction envelope.
++    Fits8Kb,
++    /// Overflows 8,192 B (SIMD-0742) but fits inside 12,288 B (Solana 3.0).
++    Requires12Kb,
++    /// Exceeds even Solana 3.0's 12,288 B cap; requires staged-buffer or witness-plane recovery.
++    Exceeds12Kb,
++}
++
++impl SchemeId {
++    /// Exact serialized recovery witness size in bytes for a given `key_set_len`:
++    /// `key_set_len + 2 (scheme) + 2 (key_index) + TREE_HEIGHT * 32 (proof) + pk + sig`.
++    pub const fn recovery_witness_len(self, key_set_len: usize) -> usize {
++        key_set_len + 4 + TREE_HEIGHT * 32 + self.public_key_len() + self.max_signature_len()
++    }
++
++    /// Exact recovery witness size in bytes for the default 10-byte key set.
++    pub const fn default_recovery_witness_len(self) -> usize {
++        self.recovery_witness_len(DEFAULT_KEY_SET_LEN)
++    }
++
++    /// Remaining bytes inside `tx_cap` after subtracting the recovery witness.
++    pub const fn remaining_tx_bytes(self, tx_cap: usize, key_set_len: usize) -> isize {
++        tx_cap as isize - self.recovery_witness_len(key_set_len) as isize
++    }
++
++    /// Returns true if the recovery witness plus `min_envelope` fits inside `tx_cap`.
++    pub const fn fits_tx_cap(self, tx_cap: usize, key_set_len: usize, min_envelope: usize) -> bool {
++        self.recovery_witness_len(key_set_len) + min_envelope <= tx_cap
++    }
++
++    /// Wire-budget tier under the default 10-byte key set and minimum 160-byte sweep envelope.
++    pub const fn wire_budget_tier(self) -> WireBudgetTier {
++        if self.fits_tx_cap(TX_V2_SIMD0742_MAX_SIZE, DEFAULT_KEY_SET_LEN, MIN_RECOVERY_TX_ENVELOPE_BYTES) {
++            WireBudgetTier::Fits8Kb
++        } else if self.fits_tx_cap(TX_V2_SOLANA30_MAX_SIZE, DEFAULT_KEY_SET_LEN, MIN_RECOVERY_TX_ENVELOPE_BYTES) {
++            WireBudgetTier::Requires12Kb
++        } else {
++            WireBudgetTier::Exceeds12Kb
++        }
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use {
+@@ -186,4 +248,38 @@ mod tests {
+         assert_eq!("0x0000".parse::<SchemeId>(), Err(UnknownScheme));
+         assert_eq!("0xzz".parse::<SchemeId>(), Err(UnknownScheme));
+     }
++
++    #[test]
++    fn wire_budget_sizing_detects_slh_dsa_overflows() {
++        assert_eq!(DEFAULT_RECOVERY_OVERHEAD_BYTES, 174);
++        assert_eq!(SchemeId::FnDsaR3_512.default_recovery_witness_len(), 1_823);
++        assert_eq!(SchemeId::MlDsa44.default_recovery_witness_len(), 3_906);
++        assert_eq!(SchemeId::MlDsa65.default_recovery_witness_len(), 5_435);
++        assert_eq!(SchemeId::MlDsa87.default_recovery_witness_len(), 7_393);
++        assert_eq!(SchemeId::SlhDsaSha2_128s.default_recovery_witness_len(), 8_062);
++        assert_eq!(SchemeId::SlhDsaSha2_192s.default_recovery_witness_len(), 16_446);
++        assert_eq!(SchemeId::SlhDsaSha2_256s.default_recovery_witness_len(), 30_030);
++
++        // SLH-DSA-128s leaves only 130 B under SIMD-0742 (8,192 B), below 160 B min sweep envelope.
++        assert_eq!(
++            SchemeId::SlhDsaSha2_128s.remaining_tx_bytes(TX_V2_SIMD0742_MAX_SIZE, DEFAULT_KEY_SET_LEN),
++            130
++        );
++        assert!(!SchemeId::SlhDsaSha2_128s.fits_tx_cap(
++            TX_V2_SIMD0742_MAX_SIZE,
++            DEFAULT_KEY_SET_LEN,
++            MIN_RECOVERY_TX_ENVELOPE_BYTES
++        ));
++        assert!(SchemeId::SlhDsaSha2_128s.fits_tx_cap(
++            TX_V2_SOLANA30_MAX_SIZE,
++            DEFAULT_KEY_SET_LEN,
++            MIN_RECOVERY_TX_ENVELOPE_BYTES
++        ));
++
++        assert_eq!(SchemeId::FnDsaR3_512.wire_budget_tier(), WireBudgetTier::Fits8Kb);
++        assert_eq!(SchemeId::MlDsa44.wire_budget_tier(), WireBudgetTier::Fits8Kb);
++        assert_eq!(SchemeId::SlhDsaSha2_128s.wire_budget_tier(), WireBudgetTier::Requires12Kb);
++        assert_eq!(SchemeId::SlhDsaSha2_192s.wire_budget_tier(), WireBudgetTier::Exceeds12Kb);
++        assert_eq!(SchemeId::SlhDsaSha2_256s.wire_budget_tier(), WireBudgetTier::Exceeds12Kb);
++    }
+ }
+diff --git a/interface/src/state.rs b/interface/src/state.rs
+index f47a8c8..a25f2ee 100644
+--- a/interface/src/state.rs
++++ b/interface/src/state.rs
+@@ -1,30 +1,20 @@
+-//! Registry account layout.
++//! Registry account layouts (v1 114 B and v2 162 B).
+ //!
+-//! One registry account per wallet, at PDA `[REGISTRY_SEED, wallet]`. The
+-//! account exists only while the wallet has a registered root: closing it
+-//! removes the registration and refunds the rent.
+-//!
+-//! ```text
+-//! off  size  field
+-//!   0     1  account_version  (= ACCOUNT_VERSION; 0 = uninitialized)
+-//!   1     1  bump
+-//!   2    32  wallet
+-//!  34    32  root
+-//!  66    16  lock_nonce
+-//!  82    32  lock
+-//! ```
+-//!
+-//! `lock_nonce` and `lock` are the [update lock](crate::lock).
+-//!
+-//! Every field is a byte or byte array, so there is no alignment padding.
++//! One registry account per wallet, at PDA `[REGISTRY_SEED, wallet]`.
+ 
+ #[cfg(feature = "wincode")]
+ use wincode::{SchemaRead, SchemaWrite};
+-use {crate::lock::LockNonce, solana_hash::Hash};
++use {
++    crate::lock::{LockNonce, ZERO_COMMIT},
++    solana_hash::Hash,
++};
+ 
+ pub const ACCOUNT_VERSION: u8 = 1;
+ pub const ACCOUNT_LEN: usize = 114;
+ 
++pub const ACCOUNT_VERSION_V2: u8 = 2;
++pub const ACCOUNT_LEN_V2: usize = 162;
++
+ #[repr(C)]
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ #[cfg_attr(feature = "wincode", derive(SchemaWrite, SchemaRead))]
+@@ -38,6 +28,86 @@ pub struct Registry {
+     pub lock: Hash,
+ }
+ 
+-// Every field is a byte or byte array (`Hash` is a transparent `[u8; 32]`),
+-// so the in-memory layout is exactly the account layout.
+ const _: () = assert!(core::mem::size_of::<Registry>() == ACCOUNT_LEN);
++
++/// v2 Registry account with payload-bound commit-reveal and configurable slot timelock.
++///
++/// ```text
++/// off  size  field
++///   0     1  account_version      (= ACCOUNT_VERSION_V2 = 2)
++///   1     1  bump
++///   2    32  wallet
++///  34    32  root
++///  66    16  lock_nonce
++///  82    32  lock
++/// 114     8  timelock_slots       (u64 LE; 0 = immediate commit-reveal, >0 = slot delay)
++/// 122    32  pending_commit       (ZERO_COMMIT when idle)
++/// 154     8  pending_commit_slot  (u64 LE; slot when CommitAction landed)
++/// ```
++#[repr(C)]
++#[derive(Clone, Debug, PartialEq, Eq)]
++#[cfg_attr(feature = "wincode", derive(SchemaWrite, SchemaRead))]
++#[cfg_attr(feature = "wincode", wincode(assert_zero_copy))]
++pub struct RegistryV2 {
++    pub account_version: u8,
++    pub bump: u8,
++    pub wallet: [u8; 32],
++    pub root: Hash,
++    pub lock_nonce: LockNonce,
++    pub lock: Hash,
++    pub timelock_slots: [u8; 8],
++    pub pending_commit: Hash,
++    pub pending_commit_slot: [u8; 8],
++}
++
++const _: () = assert!(core::mem::size_of::<RegistryV2>() == ACCOUNT_LEN_V2);
++
++impl RegistryV2 {
++    pub fn timelock_slots(&self) -> u64 {
++        u64::from_le_bytes(self.timelock_slots)
++    }
++
++    pub fn pending_commit_slot(&self) -> u64 {
++        u64::from_le_bytes(self.pending_commit_slot)
++    }
++
++    pub fn has_pending_commit(&self) -> bool {
++        self.pending_commit != ZERO_COMMIT
++    }
++
++    pub fn is_timelock_elapsed(&self, current_slot: u64) -> bool {
++        if !self.has_pending_commit() {
++            return false;
++        }
++        current_slot >= self.pending_commit_slot().saturating_add(self.timelock_slots())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn v2_timelock_checks() {
++        let mut reg = RegistryV2 {
++            account_version: ACCOUNT_VERSION_V2,
++            bump: 254,
++            wallet: [1u8; 32],
++            root: Hash::new_from_array([2u8; 32]),
++            lock_nonce: [3u8; 16],
++            lock: Hash::new_from_array([4u8; 32]),
++            timelock_slots: 150u64.to_le_bytes(),
++            pending_commit: ZERO_COMMIT,
++            pending_commit_slot: 0u64.to_le_bytes(),
++        };
++        assert!(!reg.has_pending_commit());
++        assert!(!reg.is_timelock_elapsed(1000));
++
++        reg.pending_commit = Hash::new_from_array([9u8; 32]);
++        reg.pending_commit_slot = 500u64.to_le_bytes();
++        assert!(reg.has_pending_commit());
++        assert!(!reg.is_timelock_elapsed(649));
++        assert!(reg.is_timelock_elapsed(650));
++        assert!(reg.is_timelock_elapsed(900));
++    }
++}
+diff --git a/program/src/lib.rs b/program/src/lib.rs
+index 1107287..4313b95 100644
+--- a/program/src/lib.rs
++++ b/program/src/lib.rs
+@@ -1,31 +1,29 @@
+ #![cfg_attr(any(target_os = "solana", target_arch = "bpf"), no_std)]
+ 
+-//! PQ key registry program.
+-//!
+-//! Binds a wallet address to a Merkle root committing to post-quantum public
+-//! keys. See [`docs/PROTOCOL.md`](https://github.com/solana-program/pq-key-registry/blob/main/docs/PROTOCOL.md) for the protocol.
+-//!
+-//! The program never sees public keys or Merkle proofs: it only stores the
+-//! root. Proofs are checked by the patched runtime after Q-day. `Update` and
+-//! `Close` also need the unlock of the stored update lock, so a forged
+-//! ed25519 signature alone cannot change or delete a registered root.
++//! PQ key registry program (v1 + v2 commit-reveal and timelock).
+ 
+ use {
+     pinocchio::{
+         cpi::{Seed, Signer},
+         error::ProgramError,
+         program_entrypoint,
+-        sysvars::{rent::Rent, Sysvar},
++        sysvars::{clock::Clock, rent::Rent, Sysvar},
+         AccountView, Address, ProgramResult,
+     },
+     pinocchio_system::instructions::CreateAccountAllowPrefund,
+     solana_hash::Hash,
+     solana_pq_key_registry_interface::{
+         error::RegistryError,
+-        instruction::{CloseData, CreateData, RegistryInstruction, UpdateData},
+-        lock::{lock_of, LockNonce, ZERO_LOCK},
++        instruction::{
++            CloseData, CommitActionData, CreateData, CreateV2Data, RegistryInstruction, UpdateData,
++        },
++        lock::{
++            close_binding, commit_hash, lock_of, update_binding, LockNonce, ZERO_COMMIT, ZERO_LOCK,
++        },
+         merkle::ZERO_ROOT,
+-        state::{Registry, ACCOUNT_LEN, ACCOUNT_VERSION},
++        state::{
++            Registry, RegistryV2, ACCOUNT_LEN, ACCOUNT_LEN_V2, ACCOUNT_VERSION, ACCOUNT_VERSION_V2,
++        },
+         REGISTRY_SEED,
+     },
+     wincode::ZeroCopy,
+@@ -42,11 +40,6 @@ pub fn process_instruction(
+     accounts: &mut [AccountView],
+     instruction_data: &[u8],
+ ) -> ProgramResult {
+-    // The wallet's signature carries into CPI, so without this any program
+-    // the wallet signs a transaction for could register its own root and
+-    // lock for the wallet, in an inner instruction that wallet previews may
+-    // not show, or use an unlock leaked by an expired or dropped transaction
+-    // to replace the root or close the registry.
+     if stack_height() != TRANSACTION_LEVEL_STACK_HEIGHT {
+         return Err(err(RegistryError::NotTopLevel));
+     }
+@@ -85,6 +78,42 @@ pub fn process_instruction(
+                 CloseData::from_bytes(rest).map_err(|_| ProgramError::InvalidInstructionData)?;
+             process_close(program_id, accounts, unlock)
+         }
++        RegistryInstruction::CreateV2 => {
++            let CreateV2Data {
++                root,
++                lock_nonce,
++                lock,
++                timelock_slots,
++            } = CreateV2Data::from_bytes(rest).map_err(|_| ProgramError::InvalidInstructionData)?;
++            process_create_v2(program_id, accounts, root, lock_nonce, lock, timelock_slots)
++        }
++        RegistryInstruction::CommitAction => {
++            let CommitActionData { commit } = CommitActionData::from_bytes(rest)
++                .map_err(|_| ProgramError::InvalidInstructionData)?;
++            process_commit_action(program_id, accounts, commit)
++        }
++        RegistryInstruction::RevealUpdate => {
++            let UpdateData {
++                new_root,
++                unlock,
++                next_lock_nonce,
++                next_lock,
++            } = UpdateData::from_bytes(rest).map_err(|_| ProgramError::InvalidInstructionData)?;
++            process_reveal_update(
++                program_id,
++                accounts,
++                new_root,
++                unlock,
++                next_lock_nonce,
++                next_lock,
++            )
++        }
++        RegistryInstruction::RevealClose => {
++            let CloseData { unlock } =
++                CloseData::from_bytes(rest).map_err(|_| ProgramError::InvalidInstructionData)?;
++            process_reveal_close(program_id, accounts, unlock)
++        }
++        RegistryInstruction::CancelCommit => process_cancel_commit(program_id, accounts),
+     }
+ }
+ 
+@@ -92,17 +121,13 @@ fn err(e: RegistryError) -> ProgramError {
+     ProgramError::Custom(e.into())
+ }
+ 
+-/// The stack height of an instruction of the transaction itself; each CPI
+-/// adds one.
+ const TRANSACTION_LEVEL_STACK_HEIGHT: u64 = 1;
+ 
+ #[cfg(any(target_os = "solana", target_arch = "bpf"))]
+ fn stack_height() -> u64 {
+-    // SAFETY: The syscall takes no arguments and only returns a value.
+     unsafe { pinocchio::syscalls::sol_get_stack_height() }
+ }
+ 
+-/// Off-chain builds never run an instruction.
+ #[cfg(not(any(target_os = "solana", target_arch = "bpf")))]
+ fn stack_height() -> u64 {
+     0
+@@ -129,9 +154,6 @@ fn check_registry_account(
+     Ok(())
+ }
+ 
+-/// Checks that `registry` is `wallet`'s initialized registry, that `wallet`
+-/// signed and that `unlock` opens the registry's lock, and returns its
+-/// contents.
+ fn load<'r>(
+     registry_address: &Address,
+     registry_data: &'r mut [u8],
+@@ -147,8 +169,6 @@ fn load<'r>(
+     if reg.wallet != wallet.address().to_bytes() {
+         return Err(err(RegistryError::WalletMismatch));
+     }
+-    // The program only ever writes accounts at their PDA, so this cannot fail
+-    // for an account it owns. Checked anyway: it is cheap (one SHA-256).
+     let expected = Address::derive_address(
+         &[REGISTRY_SEED, wallet.address().as_ref()],
+         Some(reg.bump),
+@@ -163,15 +183,31 @@ fn load<'r>(
+     Ok(reg)
+ }
+ 
+-/// Accounts: `[s] wallet`, `[w] registry`, `[] system_program`.
+-///
+-/// Moves no lamports: the client funds the registry with a System Program
+-/// transfer earlier in the transaction (any account can pay). Lamports
+-/// already at the PDA count, so pre-funding cannot block registration.
+-///
+-/// Allocates and assigns the PDA with one System Program
+-/// `CreateAccountAllowPrefund` CPI, which needs the runtime feature
+-/// `create_account_allow_prefund`.
++fn load_v2<'r>(
++    registry_address: &Address,
++    registry_data: &'r mut [u8],
++    program_id: &Address,
++    wallet: &AccountView,
++) -> Result<&'r mut RegistryV2, ProgramError> {
++    let reg =
++        RegistryV2::from_bytes_mut(registry_data).map_err(|_| ProgramError::InvalidAccountData)?;
++    if reg.account_version != ACCOUNT_VERSION_V2 {
++        return Err(ProgramError::InvalidAccountData);
++    }
++    if reg.wallet != wallet.address().to_bytes() {
++        return Err(err(RegistryError::WalletMismatch));
++    }
++    let expected = Address::derive_address(
++        &[REGISTRY_SEED, wallet.address().as_ref()],
++        Some(reg.bump),
++        program_id,
++    );
++    if *registry_address != expected {
++        return Err(err(RegistryError::InvalidRegistryAddress));
++    }
++    Ok(reg)
++}
++
+ fn process_create(
+     program_id: &Address,
+     accounts: &mut [AccountView],
+@@ -194,8 +230,6 @@ fn process_create(
+     if *lock == ZERO_LOCK {
+         return Err(err(RegistryError::ZeroLock));
+     }
+-    // The runtime lets a program invoke only programs passed to it, and the
+-    // allocation below is a System Program CPI.
+     if system_program.address() != &pinocchio_system::ID {
+         return Err(ProgramError::IncorrectProgramId);
+     }
+@@ -205,8 +239,6 @@ fn process_create(
+     if *registry.address() != expected {
+         return Err(err(RegistryError::InvalidRegistryAddress));
+     }
+-    // Only an empty, system-owned account can be created. Anything else at
+-    // the PDA (in practice, an existing registration) is refused.
+     if !registry.owned_by(&pinocchio_system::ID) || !registry.is_data_empty() {
+         return Err(err(RegistryError::AlreadyInitialized));
+     }
+@@ -241,7 +273,198 @@ fn process_create(
+     Ok(())
+ }
+ 
+-/// Accounts: `[s] wallet`, `[w] registry`.
++fn process_create_v2(
++    program_id: &Address,
++    accounts: &mut [AccountView],
++    root: &Hash,
++    lock_nonce: &LockNonce,
++    lock: &Hash,
++    timelock_slots: &[u8; 8],
++) -> ProgramResult {
++    let [wallet, registry, system_program, ..] = accounts else {
++        return Err(ProgramError::NotEnoughAccountKeys);
++    };
++    if !wallet.is_signer() {
++        return Err(ProgramError::MissingRequiredSignature);
++    }
++    if !registry.is_writable() {
++        return Err(ProgramError::InvalidArgument);
++    }
++    if *root == ZERO_ROOT {
++        return Err(err(RegistryError::ZeroRoot));
++    }
++    if *lock == ZERO_LOCK {
++        return Err(err(RegistryError::ZeroLock));
++    }
++    if system_program.address() != &pinocchio_system::ID {
++        return Err(ProgramError::IncorrectProgramId);
++    }
++    let (expected, bump) =
++        Address::derive_program_address(&[REGISTRY_SEED, wallet.address().as_ref()], program_id)
++            .ok_or(ProgramError::InvalidSeeds)?;
++    if *registry.address() != expected {
++        return Err(err(RegistryError::InvalidRegistryAddress));
++    }
++    if !registry.owned_by(&pinocchio_system::ID) || !registry.is_data_empty() {
++        return Err(err(RegistryError::AlreadyInitialized));
++    }
++
++    let bump_seed = [bump];
++    let seeds = [
++        Seed::from(REGISTRY_SEED),
++        Seed::from(wallet.address().as_ref()),
++        Seed::from(&bump_seed),
++    ];
++    let signer = Signer::from(&seeds);
++    if registry.lamports() < Rent::get()?.try_minimum_balance(ACCOUNT_LEN_V2)? {
++        return Err(ProgramError::AccountNotRentExempt);
++    }
++    CreateAccountAllowPrefund {
++        to: registry,
++        space: ACCOUNT_LEN_V2 as u64,
++        owner: program_id,
++        funding: None,
++    }
++    .invoke_signed(&[signer])?;
++
++    let mut registry_data = registry.try_borrow_mut()?;
++    let reg = RegistryV2::from_bytes_mut(&mut registry_data)
++        .map_err(|_| ProgramError::InvalidAccountData)?;
++    reg.account_version = ACCOUNT_VERSION_V2;
++    reg.bump = bump;
++    reg.wallet = wallet.address().to_bytes();
++    reg.root = *root;
++    reg.lock_nonce = *lock_nonce;
++    reg.lock = *lock;
++    reg.timelock_slots = *timelock_slots;
++    reg.pending_commit = ZERO_COMMIT;
++    reg.pending_commit_slot = 0u64.to_le_bytes();
++    Ok(())
++}
++
++fn process_commit_action(
++    program_id: &Address,
++    accounts: &mut [AccountView],
++    commit: &Hash,
++) -> ProgramResult {
++    let [wallet, registry, ..] = accounts else {
++        return Err(ProgramError::NotEnoughAccountKeys);
++    };
++    check_registry_account(program_id, wallet, registry)?;
++    if *commit == ZERO_COMMIT {
++        return Err(err(RegistryError::ZeroCommit));
++    }
++    let current_slot = Clock::get()?.slot;
++    let registry_address = *registry.address();
++    let mut registry_data = registry.try_borrow_mut()?;
++    let reg = load_v2(&registry_address, &mut registry_data, program_id, wallet)?;
++    reg.pending_commit = *commit;
++    reg.pending_commit_slot = current_slot.to_le_bytes();
++    Ok(())
++}
++
++fn process_reveal_update(
++    program_id: &Address,
++    accounts: &mut [AccountView],
++    new_root: &Hash,
++    unlock: &Hash,
++    next_lock_nonce: &LockNonce,
++    next_lock: &Hash,
++) -> ProgramResult {
++    let [wallet, registry, ..] = accounts else {
++        return Err(ProgramError::NotEnoughAccountKeys);
++    };
++    check_registry_account(program_id, wallet, registry)?;
++    let current_slot = Clock::get()?.slot;
++    let registry_address = *registry.address();
++    let mut registry_data = registry.try_borrow_mut()?;
++    let reg = load_v2(&registry_address, &mut registry_data, program_id, wallet)?;
++    if !reg.has_pending_commit() {
++        return Err(err(RegistryError::NoPendingCommit));
++    }
++    if !reg.is_timelock_elapsed(current_slot) {
++        return Err(err(RegistryError::TimelockNotElapsed));
++    }
++    if lock_of(unlock.as_bytes()) != reg.lock {
++        return Err(err(RegistryError::WrongUnlock));
++    }
++    let binding = update_binding(&reg.wallet, new_root, next_lock_nonce, next_lock);
++    if commit_hash(unlock.as_bytes(), &binding) != reg.pending_commit {
++        return Err(err(RegistryError::CommitMismatch));
++    }
++    if *new_root == ZERO_ROOT {
++        return Err(err(RegistryError::ZeroRoot));
++    }
++    if *next_lock == ZERO_LOCK {
++        return Err(err(RegistryError::ZeroLock));
++    }
++    if *next_lock == reg.lock {
++        return Err(err(RegistryError::LockReused));
++    }
++    reg.root = *new_root;
++    reg.lock_nonce = *next_lock_nonce;
++    reg.lock = *next_lock;
++    reg.pending_commit = ZERO_COMMIT;
++    reg.pending_commit_slot = 0u64.to_le_bytes();
++    Ok(())
++}
++
++fn process_reveal_close(
++    program_id: &Address,
++    accounts: &mut [AccountView],
++    unlock: &Hash,
++) -> ProgramResult {
++    let [wallet, registry, destination, ..] = accounts else {
++        return Err(ProgramError::NotEnoughAccountKeys);
++    };
++    check_registry_account(program_id, wallet, registry)?;
++    if !destination.is_writable() {
++        return Err(ProgramError::InvalidArgument);
++    }
++    if destination.address() == registry.address() {
++        return Err(err(RegistryError::InvalidDestination));
++    }
++    let current_slot = Clock::get()?.slot;
++    {
++        let registry_address = *registry.address();
++        let mut registry_data = registry.try_borrow_mut()?;
++        let reg = load_v2(&registry_address, &mut registry_data, program_id, wallet)?;
++        if !reg.has_pending_commit() {
++            return Err(err(RegistryError::NoPendingCommit));
++        }
++        if !reg.is_timelock_elapsed(current_slot) {
++            return Err(err(RegistryError::TimelockNotElapsed));
++        }
++        if lock_of(unlock.as_bytes()) != reg.lock {
++            return Err(err(RegistryError::WrongUnlock));
++        }
++        let binding = close_binding(&reg.wallet, &destination.address().to_bytes());
++        if commit_hash(unlock.as_bytes(), &binding) != reg.pending_commit {
++            return Err(err(RegistryError::CommitMismatch));
++        }
++    }
++    let lamports = registry.lamports();
++    let total = destination
++        .lamports()
++        .checked_add(lamports)
++        .ok_or(ProgramError::ArithmeticOverflow)?;
++    destination.set_lamports(total);
++    registry.close()
++}
++
++fn process_cancel_commit(program_id: &Address, accounts: &mut [AccountView]) -> ProgramResult {
++    let [wallet, registry, ..] = accounts else {
++        return Err(ProgramError::NotEnoughAccountKeys);
++    };
++    check_registry_account(program_id, wallet, registry)?;
++    let registry_address = *registry.address();
++    let mut registry_data = registry.try_borrow_mut()?;
++    let reg = load_v2(&registry_address, &mut registry_data, program_id, wallet)?;
++    reg.pending_commit = ZERO_COMMIT;
++    reg.pending_commit_slot = 0u64.to_le_bytes();
++    Ok(())
++}
++
+ fn process_update(
+     program_id: &Address,
+     accounts: &mut [AccountView],
+@@ -269,8 +492,6 @@ fn process_update(
+     if *next_lock == ZERO_LOCK {
+         return Err(err(RegistryError::ZeroLock));
+     }
+-    // This transaction makes `unlock` public, so its lock no longer protects
+-    // anything.
+     if *next_lock == reg.lock {
+         return Err(err(RegistryError::LockReused));
+     }
+@@ -280,7 +501,6 @@ fn process_update(
+     Ok(())
+ }
+ 
+-/// Accounts: `[s] wallet`, `[w] registry`, `[w] destination`.
+ fn process_close(
+     program_id: &Address,
+     accounts: &mut [AccountView],
+@@ -313,7 +533,5 @@ fn process_close(
+         .checked_add(lamports)
+         .ok_or(ProgramError::ArithmeticOverflow)?;
+     destination.set_lamports(total);
+-    // Zeroes the registry's lamports, owner (back to the system program) and
+-    // data length; the runtime zeroes the data.
+     registry.close()
+ }

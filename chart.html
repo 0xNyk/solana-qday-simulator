@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 1600px;
+    height: 940px;
+    background: #0b0f17;
+    color: #e6edf3;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    padding: 36px 42px;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+  .header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    border-bottom: 1px solid #1f2937;
+    padding-bottom: 16px;
+  }
+  .title { font-size: 30px; font-weight: 700; letter-spacing: -0.4px; color: #f8fafc; }
+  .subtitle { font-size: 15px; color: #94a3b8; margin-top: 6px; }
+  .badge {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 13px;
+    color: #38bdf8;
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    padding: 6px 12px;
+    border-radius: 6px;
+  }
+  .kpis {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 18px;
+  }
+  .kpi {
+    background: #111827;
+    border: 1px solid #1f2937;
+    border-radius: 10px;
+    padding: 16px 20px;
+  }
+  .kpi-label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.7px; color: #94a3b8; }
+  .kpi-val { font-size: 30px; font-weight: 700; margin-top: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .kpi-sub { font-size: 12.5px; color: #64748b; margin-top: 4px; }
+  .green { color: #34d399; }
+  .cyan { color: #38bdf8; }
+  .amber { color: #fbbf24; }
+  .red { color: #f87171; }
+
+  .grid {
+    display: grid;
+    grid-template-columns: 1.08fr 0.92fr;
+    gap: 22px;
+    flex: 1;
+  }
+  .card {
+    background: #111827;
+    border: 1px solid #1f2937;
+    border-radius: 12px;
+    padding: 20px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .card-title { font-size: 17px; font-weight: 600; color: #f1f5f9; }
+  .card-sub { font-size: 13px; color: #94a3b8; margin-top: -8px; }
+
+  .bar-group { display: flex; flex-direction: column; gap: 13px; margin-top: 4px; }
+  .bar-row { display: flex; flex-direction: column; gap: 5px; }
+  .bar-head { display: flex; justify-content: space-between; font-size: 13px; }
+  .bar-name { color: #e2e8f0; font-weight: 500; }
+  .bar-meta { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; color: #94a3b8; }
+  .track {
+    position: relative;
+    height: 22px;
+    background: #0b0f17;
+    border: 1px solid #1f2937;
+    border-radius: 5px;
+    overflow: hidden;
+  }
+  .fill { height: 100%; border-radius: 4px; }
+  .cap-line-8k {
+    position: absolute; top: 0; bottom: 0; left: 49.8%;
+    border-left: 2px dashed #fbbf24;
+  }
+  .cap-line-12k {
+    position: absolute; top: 0; bottom: 0; left: 74.7%;
+    border-left: 2px dashed #38bdf8;
+  }
+  .cap-legend {
+    display: flex; gap: 22px; font-size: 12px; color: #94a3b8; margin-top: 4px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th {
+    text-align: left;
+    color: #94a3b8;
+    font-weight: 600;
+    font-size: 11.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    padding: 8px 6px;
+    border-bottom: 1px solid #1f2937;
+  }
+  td {
+    padding: 9px 6px;
+    border-bottom: 1px solid #172033;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px;
+  }
+  td.text { font-family: inherit; color: #e2e8f0; font-size: 13px; }
+  .pill {
+    display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 600;
+  }
+  .pill-ok { background: rgba(52, 211, 153, 0.14); color: #34d399; }
+  .pill-warn { background: rgba(251, 191, 36, 0.14); color: #fbbf24; }
+  .pill-err { background: rgba(248, 113, 113, 0.14); color: #f87171; }
+  .footer {
+    display: flex; justify-content: space-between; font-size: 12px; color: #64748b;
+    border-top: 1px solid #1f2937; padding-top: 10px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <div class="title">Agave v5.0 Q-Day Cutover &amp; Two-Stage DoS-Safe Recovery Telemetry</div>
+      <div class="subtitle">Measured release-mode simulation on apfitzge/agave (pq_tx_sdk_integration @ 6f54b247) + pq-key-registry v2 commit-reveal</div>
+    </div>
+    <div class="badge">SNAPSHOT SLOT 400,000,000 | 420/420 AGAVE TESTS PASS</div>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi">
+      <div class="kpi-label">Post-Q-Day Ed25519 Rejection</div>
+      <div class="kpi-val green">100.0%</div>
+      <div class="kpi-sub">500 / 500 blocked across all 5 asset classes</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Adversarial DoS AccountsDB I/O</div>
+      <div class="kpi-val cyan">0 / 10,000</div>
+      <div class="kpi-sub">0.00% AccountsDB lookups on spam flood</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">ML-DSA-44 Recovery Latency</div>
+      <div class="kpi-val amber">92.65 us</div>
+      <div class="kpi-sub">Stage 1: 90.91 us + Stage 2: 1.74 us (10,782 tx/s)</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">v2 Front-Run Hijacks Blocked</div>
+      <div class="kpi-val green">1,000 / 1,000</div>
+      <div class="kpi-sub">Payload-bound commit-reveal + 150-slot timelock</div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="card-title">Recovery Witness Wire Budget vs. Solana Tx Caps</div>
+      <div class="card-sub">Default 10 B key_set + 5-sibling Merkle proof (174 B) + pk + sig (scale: 0 to 16,446 B)</div>
+      <div class="bar-group">
+        <div class="bar-row">
+          <div class="bar-head">
+            <span class="bar-name">FN-DSA-R3-512 (0x0201)</span>
+            <span class="bar-meta">1,823 B | +6,369 B left in 8 KB | <span class="pill pill-ok">FITS 8 KB</span></span>
+          </div>
+          <div class="track">
+            <div class="fill" style="width: 11.1%; background: #34d399;"></div>
+            <div class="cap-line-8k"></div><div class="cap-line-12k"></div>
+          </div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-head">
+            <span class="bar-name">ML-DSA-44 FIPS 204 (0x0101)</span>
+            <span class="bar-meta">3,906 B | +4,286 B left in 8 KB | <span class="pill pill-ok">FITS 8 KB</span></span>
+          </div>
+          <div class="track">
+            <div class="fill" style="width: 23.7%; background: #38bdf8;"></div>
+            <div class="cap-line-8k"></div><div class="cap-line-12k"></div>
+          </div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-head">
+            <span class="bar-name">ML-DSA-65 (0x0102)</span>
+            <span class="bar-meta">5,435 B | +2,757 B left in 8 KB | <span class="pill pill-ok">FITS 8 KB</span></span>
+          </div>
+          <div class="track">
+            <div class="fill" style="width: 33.0%; background: #60a5fa;"></div>
+            <div class="cap-line-8k"></div><div class="cap-line-12k"></div>
+          </div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-head">
+            <span class="bar-name">ML-DSA-87 (0x0103)</span>
+            <span class="bar-meta">7,393 B | +799 B left in 8 KB | <span class="pill pill-ok">FITS 8 KB</span></span>
+          </div>
+          <div class="track">
+            <div class="fill" style="width: 45.0%; background: #818cf8;"></div>
+            <div class="cap-line-8k"></div><div class="cap-line-12k"></div>
+          </div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-head">
+            <span class="bar-name">SLH-DSA-128s (0x0301)</span>
+            <span class="bar-meta">8,062 B | +130 B (&lt;160 B env) | <span class="pill pill-warn">NEEDS 12 KB</span></span>
+          </div>
+          <div class="track">
+            <div class="fill" style="width: 49.0%; background: #fbbf24;"></div>
+            <div class="cap-line-8k"></div><div class="cap-line-12k"></div>
+          </div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-head">
+            <span class="bar-name">SLH-DSA-192s (0x0303)</span>
+            <span class="bar-meta">16,446 B | -4,158 B over 12 KB | <span class="pill pill-err">EXCEEDS 12 KB</span></span>
+          </div>
+          <div class="track">
+            <div class="fill" style="width: 100%; background: #f87171;"></div>
+            <div class="cap-line-8k"></div><div class="cap-line-12k"></div>
+          </div>
+        </div>
+      </div>
+      <div class="cap-legend">
+        <span><span style="color:#fbbf24;">|</span> SIMD-0742 Cap: 8,192 B (min 160 B sweep envelope)</span>
+        <span><span style="color:#38bdf8;">|</span> Solana 3.0 Cap: 12,288 B</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Stage 1 Stateless DoS Immunity (10,000 Spam Packets)</div>
+      <div class="card-sub">All invalid recovery packets dropped pre-AccountsDB (zero state I/O amplification)</div>
+      <table>
+        <thead>
+          <tr><th>Attack Vector (2,500 ea)</th><th>Mean Reject</th><th>Throughput</th><th>DB Reads</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="text">Oversized Proof (depth=6)</td>
+            <td class="green">0.04 us</td>
+            <td>12.05M /s</td>
+            <td class="cyan">0</td>
+          </tr>
+          <tr>
+            <td class="text">Non-Canonical KeySet</td>
+            <td class="green">0.04 us</td>
+            <td>12.25M /s</td>
+            <td class="cyan">0</td>
+          </tr>
+          <tr>
+            <td class="text">SLH-DSA-128s &gt; 8 KB Cap</td>
+            <td class="green">0.05 us</td>
+            <td>11.43M /s</td>
+            <td class="cyan">0</td>
+          </tr>
+          <tr>
+            <td class="text">Forged ML-DSA-44 Sig</td>
+            <td class="amber">90.38 us</td>
+            <td>11,058 /s</td>
+            <td class="cyan">0</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="card-title" style="margin-top: 8px;">Post-Q-Day Recovery Matrix (5 Asset &amp; Authority Classes)</div>
+      <table>
+        <thead>
+          <tr><th>Asset / Authority</th><th>Ed25519</th><th>ML-DSA-44</th><th>FN-DSA-512</th><th>SLH-128s (8K/12K)</th></tr>
+        </thead>
+        <tbody>
+          <tr><td class="text">Native SOL Vault (1,250 SOL)</td><td class="red">Blocked</td><td class="green">100% OK</td><td class="green">100% OK</td><td><span class="amber">Blk</span> / <span class="green">OK</span></td></tr>
+          <tr><td class="text">SPL Token Vault (2.5M USDC)</td><td class="red">Blocked</td><td class="green">100% OK</td><td class="green">100% OK</td><td><span class="amber">Blk</span> / <span class="green">OK</span></td></tr>
+          <tr><td class="text">Token-2022 Vault (500K T22)</td><td class="red">Blocked</td><td class="green">100% OK</td><td class="green">100% OK</td><td><span class="amber">Blk</span> / <span class="green">OK</span></td></tr>
+          <tr><td class="text">Stake Authority (50K SOL)</td><td class="red">Blocked</td><td class="green">100% OK</td><td class="green">100% OK</td><td><span class="amber">Blk</span> / <span class="green">OK</span></td></tr>
+          <tr><td class="text">BPFLoaderUpgradeable Auth</td><td class="red">Blocked</td><td class="green">100% OK</td><td class="green">100% OK</td><td><span class="amber">Blk</span> / <span class="green">OK</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span>Track 1: Live Agave v5.0 Q-Day Cutover Simulator &amp; Two-Stage Recovery Engine</span>
+    <span>Source: qday-simulation-results.json | Branch: qday-cutover-recovery-engine | Dec 20, 2026</span>
+  </div>
+</body>
+</html>

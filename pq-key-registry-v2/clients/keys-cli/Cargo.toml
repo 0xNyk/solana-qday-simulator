@@ -1,0 +1,21 @@
+[package]
+name = "solana-pq-keys"
+description = "Offline key management for the Solana PQ key registry: derive, check and store keys. Never touches the network"
+authors = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+version = { workspace = true }
+
+# No RPC or network crate, on purpose: this is the binary to run next to
+# secrets. Anything that talks to the cluster is in `solana-pq-key-registry`.
+[dependencies]
+clap = { workspace = true }
+solana-hash = { workspace = true }
+solana-pq-key-registry-cli-common = { workspace = true }
+solana-pq-key-registry-interface = { workspace = true, features = ["alloc"] }
+solana-pq-key-registry-keys = { workspace = true }
+zeroize = { workspace = true }
+
+[lints]
+workspace = true

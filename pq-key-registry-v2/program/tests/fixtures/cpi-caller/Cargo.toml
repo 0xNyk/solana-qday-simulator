@@ -1,0 +1,17 @@
+[package]
+name = "solana-pq-key-registry-cpi-caller"
+description = "Test fixture for the registry program tests: forwards an instruction through CPI"
+edition = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+version = { workspace = true }
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pinocchio = { workspace = true, features = ["cpi"] }
+
+[lints]
+workspace = true

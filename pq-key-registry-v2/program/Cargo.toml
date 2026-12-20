@@ -1,0 +1,37 @@
+[package]
+name = "solana-pq-key-registry-program"
+description = "Solana program binding a wallet address to a post-quantum key commitment"
+authors = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+version = { workspace = true }
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pinocchio = { workspace = true }
+pinocchio-system = { workspace = true }
+solana-address = { workspace = true, features = ["curve25519"] }
+solana-hash = { workspace = true }
+solana-pq-key-registry-interface = { workspace = true, features = ["wincode"] }
+wincode = { workspace = true }
+
+[dev-dependencies]
+# Tests run the compiled program: `cargo build-sbf` first.
+mollusk-svm = { workspace = true }
+mollusk-svm-bencher = { workspace = true }
+solana-account = { workspace = true }
+solana-address = { workspace = true, features = ["atomic"] }
+solana-pq-key-registry-interface = { workspace = true, features = ["alloc"] }
+solana-instruction = { workspace = true }
+solana-program-error = { workspace = true }
+solana-system-interface = { workspace = true }
+
+[[bench]]
+name = "compute_units"
+harness = false
+
+[lints]
+workspace = true

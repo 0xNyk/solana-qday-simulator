@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Use case C: the wallet's seed is at hand, here a keypair file (for example
+# the one of `solana-keygen new`). For a mnemonic see c-mnemonic.sh; for a
+# hardware wallet use case A instead.
+#
+#   examples/c-keypair.sh
+#
+# Everything derives from the wallet, so the wallet backup is the only
+# backup, and the update lock needs no passphrase. It walks the registry
+# account through its lifecycle:
+#
+#   (no account) ──register──▶ Registered(root v1) ──update──▶ Registered(root v2)
+#        ▲                                                            │
+#        └──────────────────────────close─────────────────────────────┘
+#
+# `register` self-checks the keys, creates the registry PDA
+# [b"registry", wallet] and stores the root and an update lock, taking a
+# refundable deposit. `update` and `close` reveal the lock's unlock, which
+# only the wallet seed can derive. `status` reads the PDA, so anyone can
+# check it with the key file, which holds public keys only.
+#
+# DEMO ONLY: wallet.json stands in for your existing wallet.
+
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+step "Your existing wallet: a keypair file only you can read"
+new_keypair wallet.json
+
+step "Fund a fee payer, so that the wallet needs no SOL"
+new_keypair payer.json
+fund payer.json
+SIGN=(--keypair wallet.json --fee-payer payer.json)
+
+step "Register the default key set"
+run "$CLI" register "${SIGN[@]}" "${NET[@]}" --key-file keys-v1.json
+run "$CLI" status "${NET[@]}" --key-file keys-v1.json
+
+step "Store the seeds of the derived keys (add --secret-format secret-key for secret keys)"
+run "$KEYGEN" root --keypair wallet.json --secret-dir pq-secrets --secret-format seed
+run ls pq-secrets
+
+step "Update: rotate to two keys each of ML-DSA-44 and FN-DSA-R3-512"
+run "$CLI" update "${SIGN[@]}" "${NET[@]}" --keys 0x0101=2,0x0201=2 --key-file keys-v2.json
+run "$CLI" status "${NET[@]}" --key-file keys-v2.json
+run "$KEYGEN" check-key-file keys-v2.json
+
+step "Close the registry and get the deposit back"
+run "$CLI" close "${SIGN[@]}" "${NET[@]}"

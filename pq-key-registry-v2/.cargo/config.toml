@@ -1,0 +1,5 @@
+[env]
+# Where `cargo build-sbf` writes the program; Mollusk loads it from here in
+# the program tests. `cargo test-sbf` sets its own value, which takes
+# precedence.
+SBF_OUT_DIR = { value = "target/deploy", relative = true }

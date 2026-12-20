@@ -1,0 +1,39 @@
+[package]
+name = "solana-pq-key-registry-interface"
+description = "Types, Merkle commitment format and instruction encoding for the Solana PQ key registry"
+authors = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+version = { workspace = true }
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]
+all-features = true
+rustdoc-args = ["--cfg=docsrs"]
+
+[features]
+# Off-chain helpers: instruction packing and builders, PDA derivation. The
+# on-chain program only unpacks, so it builds without this.
+alloc = [
+    "dep:solana-instruction",
+    "dep:solana-system-interface",
+    "wincode",
+]
+wincode = [ "dep:wincode", "solana-hash/wincode" ]
+
+[dependencies]
+solana-address = { workspace = true, features = ["curve25519"] }
+solana-hash = { workspace = true }
+solana-instruction = { workspace = true, optional = true }
+solana-sha256-hasher = { workspace = true }
+solana-system-interface = { workspace = true, optional = true, features = ["wincode"] }
+wincode = { workspace = true, optional = true, features = ["derive"] }
+
+[dev-dependencies]
+solana-address = { workspace = true, features = ["atomic"] }
+hex = { workspace = true }
+solana-pq-key-registry-interface = { path = ".", features = ["alloc", "wincode"] }
+
+[lints]
+workspace = true

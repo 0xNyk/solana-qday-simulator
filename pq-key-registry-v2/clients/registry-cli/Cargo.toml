@@ -1,0 +1,42 @@
+[package]
+name = "solana-pq-key-registry"
+description = "Command line tool for the Solana PQ key registry"
+authors = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+version = { workspace = true }
+
+[[bin]]
+name = "solana-pq-key-registry"
+path = "src/main.rs"
+
+[dependencies]
+base64 = { workspace = true }
+clap = { workspace = true }
+solana-pq-key-registry-cli-common = { workspace = true }
+solana-pq-key-registry-interface = { workspace = true, features = ["alloc", "wincode"] }
+solana-pq-key-registry-keys = { workspace = true }
+solana-address = { workspace = true, features = ["atomic", "curve25519"] }
+solana-commitment-config = { workspace = true }
+solana-hash = { workspace = true }
+solana-instruction = { workspace = true }
+solana-instruction-error = { workspace = true }
+solana-keypair = { workspace = true, features = ["seed-derivable"] }
+solana-rpc-client = { workspace = true }
+solana-rpc-client-api = { workspace = true }
+solana-signature = { workspace = true }
+solana-signer = { workspace = true }
+solana-system-interface = { workspace = true }
+solana-transaction = { workspace = true }
+solana-transaction-error = { workspace = true }
+wincode = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+solana-transaction = { workspace = true, features = ["wincode"] }
+wincode = { workspace = true }
+
+[lints]
+workspace = true

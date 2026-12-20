@@ -1,0 +1,188 @@
+{
+  "cluster_baseline": "apfitzge/agave pq_tx_sdk_integration (6f54b247) + qday-cutover-recovery-engine",
+  "snapshot_slot": 400000000,
+  "qday_features_active": [
+    "qday_disable_ed25519",
+    "qday_registry_recovery"
+  ],
+  "ed25519_total_attempts": 500,
+  "ed25519_total_rejected": 500,
+  "ed25519_rejection_rate_pct": 100.0,
+  "ed25519_mean_reject_us": 10.626,
+  "dos_total_packets": 10000,
+  "dos_total_accounts_db_lookups": 0,
+  "dos_attack_vectors": [
+    {
+      "attack_vector": "Oversized Merkle Proof (depth=6)",
+      "packets_sent": 2500,
+      "packets_rejected": 2500,
+      "accounts_db_lookups": 0,
+      "mean_stage1_reject_us": 0.04,
+      "p50_stage1_reject_us": 0.04,
+      "p99_stage1_reject_us": 0.04,
+      "reject_throughput_pkt_per_sec": 12052491.0
+    },
+    {
+      "attack_vector": "Non-Canonical KeySet (missing ML-DSA-44)",
+      "packets_sent": 2500,
+      "packets_rejected": 2500,
+      "accounts_db_lookups": 0,
+      "mean_stage1_reject_us": 0.04,
+      "p50_stage1_reject_us": 0.04,
+      "p99_stage1_reject_us": 0.04,
+      "reject_throughput_pkt_per_sec": 12253160.0
+    },
+    {
+      "attack_vector": "Wire-Budget Overflow (SLH-DSA-128s > 8 KB)",
+      "packets_sent": 2500,
+      "packets_rejected": 2500,
+      "accounts_db_lookups": 0,
+      "mean_stage1_reject_us": 0.05,
+      "p50_stage1_reject_us": 0.05,
+      "p99_stage1_reject_us": 0.05,
+      "reject_throughput_pkt_per_sec": 11428415.0
+    },
+    {
+      "attack_vector": "Forged ML-DSA-44 Signature (FIPS 204)",
+      "packets_sent": 2500,
+      "packets_rejected": 2500,
+      "accounts_db_lookups": 0,
+      "mean_stage1_reject_us": 90.38,
+      "p50_stage1_reject_us": 89.98,
+      "p99_stage1_reject_us": 99.08,
+      "reject_throughput_pkt_per_sec": 11058.0
+    }
+  ],
+  "scheme_benchmarks": [
+    {
+      "scheme": "ML-DSA-44 (FIPS 204)",
+      "scheme_id_hex": "0x0101",
+      "pk_bytes": 1312,
+      "sig_bytes": 2420,
+      "witness_bytes": 3906,
+      "remaining_bytes_8kb": 4286,
+      "remaining_bytes_12kb": 8382,
+      "fits_8kb_simd0742": true,
+      "fits_12kb_solana30": true,
+      "iterations": 500,
+      "success_count": 500,
+      "mean_stage1_us": 90.91,
+      "p50_stage1_us": 90.04,
+      "p99_stage1_us": 102.41,
+      "mean_stage2_us": 1.74,
+      "mean_total_us": 92.65,
+      "throughput_tx_per_sec": 10782.0
+    },
+    {
+      "scheme": "FN-DSA-R3-512 (Falcon)",
+      "scheme_id_hex": "0x0201",
+      "pk_bytes": 897,
+      "sig_bytes": 752,
+      "witness_bytes": 1823,
+      "remaining_bytes_8kb": 6369,
+      "remaining_bytes_12kb": 10465,
+      "fits_8kb_simd0742": true,
+      "fits_12kb_solana30": true,
+      "iterations": 500,
+      "success_count": 500,
+      "mean_stage1_us": 4.43,
+      "p50_stage1_us": 4.4,
+      "p99_stage1_us": 4.56,
+      "mean_stage2_us": 1.58,
+      "mean_total_us": 6.01,
+      "throughput_tx_per_sec": 164166.0
+    },
+    {
+      "scheme": "SLH-DSA-SHA2-128s (12 KB cap)",
+      "scheme_id_hex": "0x0301",
+      "pk_bytes": 32,
+      "sig_bytes": 7856,
+      "witness_bytes": 8062,
+      "remaining_bytes_8kb": 130,
+      "remaining_bytes_12kb": 4226,
+      "fits_8kb_simd0742": false,
+      "fits_12kb_solana30": true,
+      "iterations": 500,
+      "success_count": 500,
+      "mean_stage1_us": 21.78,
+      "p50_stage1_us": 21.64,
+      "p99_stage1_us": 21.82,
+      "mean_stage2_us": 1.57,
+      "mean_total_us": 23.34,
+      "throughput_tx_per_sec": 42687.0
+    }
+  ],
+  "asset_recoveries": [
+    {
+      "asset_class": "Native SOL Vault",
+      "wallet_address": "1117mWrzzrZr312ebPDHu8tbfMwFNvCvMbr6WepCNG",
+      "registry_pda": "Hevw9dT38uiGMce1GzHpM92gv3cYF1U1h55nDxNp1pFB",
+      "pre_qday_holding": "1,250.0 SOL",
+      "ed25519_post_qday_attempts": 100,
+      "ed25519_post_qday_rejected": 100,
+      "ml_dsa_44_recovered": true,
+      "fn_dsa_512_recovered": true,
+      "slh_dsa_128s_blocked_under_8kb": true,
+      "slh_dsa_128s_recovered_under_12kb": true,
+      "target_pq_destination": "1119DWteoLSdjvrT6g6L8C2PfDD2faiTQUpsjY2RiF"
+    },
+    {
+      "asset_class": "SPL Token Vault",
+      "wallet_address": "111BuZ6b86gm7XhxjvTakhRvxSMjXp2GqgifkNUmDK",
+      "registry_pda": "5Gdtb6pBicSX4nRwJX66u1r13JadAP6YswpLythTXYwR",
+      "pre_qday_holding": "2,500,000 USDC",
+      "ed25519_post_qday_attempts": 100,
+      "ed25519_post_qday_rejected": 100,
+      "ml_dsa_44_recovered": true,
+      "fn_dsa_512_recovered": true,
+      "slh_dsa_128s_blocked_under_8kb": true,
+      "slh_dsa_128s_recovered_under_12kb": true,
+      "target_pq_destination": "111FJo4zLAGU9nzTWa6EnbV4VAmtG4FR8kcokrtZYr"
+    },
+    {
+      "asset_class": "Token-2022 Vault",
+      "wallet_address": "111JV6iBiRLoJUtNieRJ9QmcpE2KPE3gLpDzAUkbNW",
+      "registry_pda": "3AYJswuYahWMwVRkmRcfaH7SGeKW8vq8Z72HcuMUGmCQ",
+      "pre_qday_holding": "500,000 T22",
+      "ed25519_post_qday_attempts": 100,
+      "ed25519_post_qday_rejected": 100,
+      "ml_dsa_44_recovered": true,
+      "fn_dsa_512_recovered": true,
+      "slh_dsa_128s_blocked_under_8kb": true,
+      "slh_dsa_128s_recovered_under_12kb": true,
+      "target_pq_destination": "111MqiH3tDg8KtkQYkCteems4APA9GgUsEFQavs8Vb"
+    },
+    {
+      "asset_class": "Stake Authority",
+      "wallet_address": "111Q7zKqw7vEw6U5Mf3qDU1UrV3MRubjPcCrT1QftA",
+      "registry_pda": "JyyfKsAYfxohX153EU7kKqRKaYc5jeEcaaBLJRrjH1e",
+      "pre_qday_holding": "50,000 SOL staked",
+      "ed25519_post_qday_attempts": 100,
+      "ed25519_post_qday_rejected": 100,
+      "ml_dsa_44_recovered": true,
+      "fn_dsa_512_recovered": true,
+      "slh_dsa_128s_blocked_under_8kb": true,
+      "slh_dsa_128s_recovered_under_12kb": true,
+      "target_pq_destination": "111S1d9dJA6NS2j95MQ7A2eDjAgdAKXDjvxQg5d8pa"
+    },
+    {
+      "asset_class": "Upgradeable Program Authority",
+      "wallet_address": "111V4D5zGGPzhpX2QHduCfQfYQLv3gY5jrvGPnWRff",
+      "registry_pda": "8uszw5HwnbBtqEyJ89QNtHy6AD9c2QF43cbN1RWfugGA",
+      "pre_qday_holding": "BPFLoaderUpgradeable",
+      "ed25519_post_qday_attempts": 100,
+      "ed25519_post_qday_rejected": 100,
+      "ml_dsa_44_recovered": true,
+      "fn_dsa_512_recovered": true,
+      "slh_dsa_128s_blocked_under_8kb": true,
+      "slh_dsa_128s_recovered_under_12kb": true,
+      "target_pq_destination": "111WRtzL16SDQNnFFxBJDWKZnYSrdmM9rjhXo9crV4"
+    }
+  ],
+  "v2_commit_reveal_security": {
+    "v1_bearer_unlock_frontrun_vulnerable": true,
+    "v2_commit_reveal_frontrun_attempts": 1000,
+    "v2_commit_reveal_frontrun_blocked": 1000,
+    "v2_timelock_slots": 150
+  }
+}
