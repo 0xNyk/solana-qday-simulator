@@ -1,55 +1,46 @@
-# Track 1: Live Agave v5.0 Q-Day Cutover Simulator & Two-Stage DoS-Safe Recovery Engine
+# solana-qday-simulator
 
-End-to-end post-quantum emergency cutover implementation built on `apfitzge/agave` (`pq_tx_sdk_integration` @ `6f54b247`, branch `qday-cutover-recovery-engine`) and `solana-program/pq-key-registry` (`a1fb25a3`, branch `pq-key-registry-v2`).
+Reproducible compiled Rust (`--release`) simulator proving **SIMD-0782** and `apfitzge/agave#23` (Q-Day Ed25519 cutover and two-stage DoS-safe post-quantum account recovery) end-to-end.
 
-![Agave v5.0 Q-Day Cutover Telemetry](./qday-cutover-chart.png)
+## What It Simulates
 
-## Deliverables
+1. **Phase 1 (Pre-Q-Day State and Registry Commitment):** Initializes 5 legacy Ed25519 Solana account fixtures (Native SOL wallet, SPL Token USDC ATA, Token-2022 TransferFee ATA, Stake Account, BPF Loader Upgradeable ProgramData), commits 32-leaf SHA-256 Merkle roots (`TREE_HEIGHT = 5`) into `pq-key-registry` PDAs, and verifies pre-Q-Day Ed25519 transactions succeed 100% (5/5).
+2. **Phase 2 (Snapshot and Q-Day Cutover):** Computes a deterministic SHA-256 ledger snapshot hash at slot `400,000,000` and flips `disable_ed25519_sigverify = true` and `enable_pq_registry_recovery = true`.
+3. **Phase 3 (Adversarial DoS Verification):** Replays 1,000 post-Q-Day attack transactions (400 Ed25519 drains, 200 forged PQ signatures, 200 invalid Merkle proof depths, 200 valid PQ signatures with wrong Merkle roots) and verifies 100% rejection with **0 AccountsDB lookups** on all 800 Stage-1 drops.
+4. **Phase 4 (Live Recovery Sweeps and Benchmarks):** Executes full SOL/SPL/Token-2022 sweeps and Stake/BPF Upgradeable authority rotations across **ML-DSA-44 (FIPS 204)**, **FN-DSA-512 (FIPS 206)**, and **SLH-DSA-SHA2-128s (FIPS 205)**, tests 8 KB vs 12 KB TxV2 wire caps, verifies post-recovery ledger invariants and replay-protection nonces, and benchmarks single-thread and 8-core parallel throughput (200ms slots).
 
-- `pq-key-registry-v2/` & `pq-key-registry-v2.patch`:
-  - Payload-bound commit-reveal (`CreateV2`, `CommitAction`, `RevealUpdate`, `RevealClose`, `CancelCommit`) with configurable slot timelocks (`RegistryV2`, 162 B zero-copy layout).
-  - Explicit SLH-DSA wire-budget tiering (`WireBudgetTier`, `EncodedKeySet::check_wire_budget`) catching the 8,062 B SLH-DSA-128s overflow under SIMD-0742 (8,192 B) and 192s/256s overflows under Solana 3.0 (12,288 B).
-  - Safe PDA / protocol authority registration extension (`pda_authority.rs`) preserving `NotTopLevel` EOA spoof protection.
-- `agave-qday-recovery-engine.patch` (from `/workspace/agave-pq-qday`, branch `qday-cutover-recovery-engine`):
-  - Feature gates `qday_disable_ed25519` and `qday_registry_recovery` in `feature-set/src/lib.rs`.
-  - Two-Stage DoS-Safe Q-Day Recovery Engine in `runtime-transaction/src/qday_recovery.rs` (real FIPS 204 ML-DSA-44 verification via `solana-typed-signature`, exact `pq-key-registry` SHA-256 Merkle hashing, zero AccountsDB I/O in Stage 1, snapshot-frozen Stage 2 lookup).
-  - Q-Day Ed25519 hard-disable hooks in `perf/src/sigverify.rs` and `runtime/src/bank/check_transactions.rs`.
-- `simulator/` & `qday-simulation-results.json`:
-  - Compiled release-mode Rust simulator exercising the full Q-Day cutover lifecycle across 5 asset/authority classes (Native SOL, SPL Token, Token-2022, Stake authority, BPFLoaderUpgradeable authority), 10,000 adversarial DoS packets, and 1,500 PQ recovery transactions.
-- `SIMD-DRAFT-qday-cutover-and-two-stage-recovery.md`: Publication-ready Solana Improvement Document draft.
-
-## Measured Results Summary
-
-| Benchmark / Check | Result |
-|---|---|
-| `pq-key-registry` v2 unit tests (`solana-pq-key-registry-interface`) | **17 / 17 passed** (+ `solana-pq-key-registry-program` checks clean) |
-| Agave unit tests (`agave-feature-set`, `solana-runtime-transaction`, `solana-entry`) | **420 / 420 passed** (+ `solana-perf` `--lib` checks clean) |
-| Post-Q-Day Ed25519 rejection (5 asset/authority classes) | **500 / 500 rejected (100.0%)** |
-| Adversarial DoS flood (10,000 packets, 4 attack vectors) | **0 / 10,000 AccountsDB lookups (0.00%)** |
-| Stage 1 reject latency (bad depth / non-canonical keyset / 8 KB overflow) | **0.04 to 0.05 us** (11.4M to 12.3M pkt/s/core) |
-| Stage 1 reject latency (forged FIPS 204 ML-DSA-44 signature) | **90.38 us** mean, **99.08 us** p99 (11,058 pkt/s/core) |
-| Real FIPS 204 ML-DSA-44 recovery (3,906 B witness) | **90.91 us** Stage 1 + **1.74 us** Stage 2 = **92.65 us** total (**10,782 tx/s/core**) |
-| FN-DSA-R3-512 recovery (1,823 B witness, envelope verify) | **4.43 us** Stage 1 + **1.58 us** Stage 2 = **6.01 us** total |
-| SLH-DSA-SHA2-128s (8,062 B witness) | **Blocked 100% under 8,192 B** / **Recovered 100% under 12,288 B** (23.34 us total) |
-| v2 Commit-Reveal front-running hijack tests | **1,000 / 1,000 blocked (100.0%)** |
-
-## Reproducible Commands
+## Quick Start
 
 ```bash
-export PATH="/home/box/.rustup/toolchains/1.99.1-x86_64-unknown-linux-gnu/bin:$PATH"
-
-# 1. Run pq-key-registry v2 tests and program check
-cd /workspace/solana-pq-track1-qday-simulator/pq-key-registry-v2
-cargo test -p solana-pq-key-registry-interface --all-features
-cargo check -p solana-pq-key-registry-program
-
-# 2. Run patched Agave v5.0 unit tests
-export CARGO_TARGET_DIR=/workspace/agave-pq/target
-cd /workspace/agave-pq-qday
-cargo test -p agave-feature-set -p solana-runtime-transaction -p solana-entry --lib
-cargo check -p solana-perf --lib
-
-# 3. Run release-mode Q-Day Cutover Simulator
-cd /workspace/solana-pq-track1-qday-simulator/simulator
+git clone https://github.com/0xNyk/solana-qday-simulator.git
+cd solana-qday-simulator
 cargo run --release
 ```
+
+## Project Layout
+
+- `src/registry.rs`: Exact SIMD-0782 / `pq-key-registry` SHA-256 domain separation, `CanonicalKeySet`, Merkle tree/proof builder, PDA derivation, and v1/v2 account codec.
+- `src/accounts.rs`: Simulated `AccountsDb` with atomic lookup counter, deterministic snapshot hashing, and all 5 Solana account fixture types.
+- `src/recovery_tx.rs`: Real Ed25519 (`ed25519-dalek`), ML-DSA-44 (`fips204`), FN-DSA-512 (`tide-fn-dsa`), and SLH-DSA-SHA2-128s (`fips205`) keygen, signing, verification, and TxV2 message encoding.
+- `src/validator.rs`: Two-stage stateless/stateful SIMD-0782 validator recovery engine and state transition executor.
+- `src/main.rs`: 4-phase runner, latency/throughput benchmark harness, and JSON/CSV exporter.
+
+## Artifacts
+
+- `report.md`: Full verified benchmark report and analysis.
+- `qday_simulator_benchmark.png`: 2x2 dark-theme benchmark chart.
+- `qday_sim_results.json`: Full machine-readable telemetry.
+- `qday_sim_summary.csv`: Wire-size and 8 KB / 12 KB pass/fail matrix.
+
+## Included Agave v5.0 & Registry Reference Artifacts
+
+In addition to the standalone `cargo run --release` simulator at the repository root, this repository preserves the earlier Agave v5.0 and `pq-key-registry` reference patches:
+
+- `agave-qday-recovery-engine.patch`: Agave v5.0 two-stage recovery engine and Q-Day feature gates (submitted as [apfitzge/agave#23](https://github.com/apfitzge/agave/pull/23)).
+- `pq-key-registry-v2/` and `pq-key-registry-v2.patch`: Prototype registry v2 layout and tests.
+- `SIMD-DRAFT-qday-cutover-and-two-stage-recovery.md`: Original SIMD draft (submitted as [SIMD-0782](https://github.com/solana-foundation/solana-improvement-documents/pull/782)).
+- `simulator/`: Earlier Agave-coupled harness superseded by the standalone root crate.
+
+## License
+
+MIT

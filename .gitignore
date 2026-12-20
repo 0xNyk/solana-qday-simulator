@@ -1,7 +1,4 @@
-target/
-*.rs.bk
-*.pdb
+/target
+*.swp
 .DS_Store
-.env
-.env.*
-*.log
+__pycache__/

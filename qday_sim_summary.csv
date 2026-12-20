@@ -1,0 +1,16 @@
+scheme,scheme_code,account_type,pk_bytes,sig_bytes,witness_bytes,message_bytes,total_wire_bytes,fits_8kb,fits_12kb,headroom_8kb,headroom_12kb
+ML-DSA-44,0x01,Native SOL Wallet,1312,2420,3906,168,4075,true,true,4117,8213
+ML-DSA-44,0x01,SPL Token ATA (USDC),1312,2420,3906,238,4145,true,true,4047,8143
+ML-DSA-44,0x01,Token-2022 ATA (TransferFee),1312,2420,3906,254,4161,true,true,4031,8127
+ML-DSA-44,0x01,Stake Account Authority,1312,2420,3906,212,4119,true,true,4073,8169
+ML-DSA-44,0x01,BPF Upgradeable Authority,1312,2420,3906,196,4103,true,true,4089,8185
+FN-DSA-512,0x02,Native SOL Wallet,897,666,1737,168,1906,true,true,6286,10382
+FN-DSA-512,0x02,SPL Token ATA (USDC),897,666,1737,238,1976,true,true,6216,10312
+FN-DSA-512,0x02,Token-2022 ATA (TransferFee),897,666,1737,254,1992,true,true,6200,10296
+FN-DSA-512,0x02,Stake Account Authority,897,666,1737,212,1950,true,true,6242,10338
+FN-DSA-512,0x02,BPF Upgradeable Authority,897,666,1737,196,1934,true,true,6258,10354
+SLH-DSA-SHA2-128s,0x03,Native SOL Wallet,32,7856,8062,168,8231,false,true,-39,4057
+SLH-DSA-SHA2-128s,0x03,SPL Token ATA (USDC),32,7856,8062,238,8301,false,true,-109,3987
+SLH-DSA-SHA2-128s,0x03,Token-2022 ATA (TransferFee),32,7856,8062,254,8317,false,true,-125,3971
+SLH-DSA-SHA2-128s,0x03,Stake Account Authority,32,7856,8062,212,8275,false,true,-83,4013
+SLH-DSA-SHA2-128s,0x03,BPF Upgradeable Authority,32,7856,8062,196,8259,false,true,-67,4029
