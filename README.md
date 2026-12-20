@@ -44,3 +44,28 @@ In addition to the standalone `cargo run --release` simulator at the repository 
 ## License
 
 MIT
+
+## Phase 5: CRQC Time-to-Drain vs SIMD-0782 Emergency Cutover
+
+`src/crqc.rs` models at-rest Ed25519 key harvesting with 4 cited 2026 presets and compares the time to drain the top-K exposed keys against the 200ms slots (5 slots/s) SIMD-0782 needs for cutover activation (1 slot) plus one ML-DSA-44 recovery tx per target at the measured 20% block budget. Results go to stdout and `qday_sim_results.json` (`phase5_time_to_drain`).
+
+| Preset | Source | Fleet | Logical qubits | s/key | Keys/day |
+|---|---|---|---|---|---|
+| `Babbush2026_SinglePrimed` | arXiv:2603.28846 (Mar 30, 2026) | 1 machine, <500k physical superconducting qubits | 1,200-1,450 | ~540 (9 min primed) | 160 |
+| `Khattar2026_ClassicalFleet_n37` | arXiv:2612.13694 (Dec 8, 2026) | 37 machines, classical networking only | 1,457/machine | ~21 (1 WPA, reusable primed state) | ~4,114 |
+| `Khattar2026_QuantumFleet_n13` | arXiv:2612.13694 (Dec 8, 2026) | 13 pre-key quantum-linked machines (<=41 fleet WPAs, >15x fewer) | 1,457/machine | ~21 | ~4,114 |
+| `Khattar2026_SlowClock_100x` | arXiv:2612.13694 (Dec 8, 2026) | 100x slower neutral-atom / ion-trap fleet | 1,457/machine | ~2,100 | ~41.1 |
+
+Sample output (default tiers: top-100 authorities/treasuries, top-1,000, top-10,000 EOAs):
+
+```
+preset                           targets     drain_h   drain_d   drain_slots  cut_slots
+Babbush2026_SinglePrimed           10000     1500.00     62.50      27000000          5
+Khattar2026_ClassicalFleet_n37       100        0.58      0.02         10500          2
+Khattar2026_ClassicalFleet_n37     10000       58.33      2.43       1050000          5
+Khattar2026_SlowClock_100x         10000     5833.33    243.06     105000000          5
+```
+
+Takeaway: a reusable n=37 classical fleet drains the top-100 authorities in ~35 minutes and the top-10,000 EOAs in ~2.4 days. On-chain recovery capacity is not the constraint (a few slots); the real limit is how fast SIMD-0782 activation can be decided and shipped once a CRQC exists. Slot counts assume cutover starts the moment the CRQC comes online and exclude governance and release lead time.
+
+Citations: Babbush et al., arXiv:2603.28846 (2026); Khattar, Zalcman, Ekera, Babbush, Gidney, arXiv:2612.13694 (2026).

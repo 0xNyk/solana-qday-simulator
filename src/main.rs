@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 mod accounts;
+mod crqc;
 mod recovery_tx;
 mod registry;
 mod validator;
@@ -119,6 +120,7 @@ struct FullSimReport {
     phase3_adversarial: Phase3AdversarialReport,
     wire_matrix: Vec<WireMatrixRow>,
     scheme_benchmarks: Vec<SchemeBenchmarkResult>,
+    phase5_time_to_drain: crqc::TimeToDrainReport,
 }
 
 fn hex_encode(bytes: &[u8]) -> String {
@@ -822,6 +824,14 @@ fn main() {
         });
     }
 
+    let (rec_scheme, rec_cap) = scheme_benchmarks
+        .iter()
+        .find(|b| b.scheme.contains("ML-DSA"))
+        .map(|b| (b.scheme.clone(), b.per_200ms_slot_20pct))
+        .unwrap_or_else(|| ("default".to_string(), crqc::DEFAULT_RECOVERY_TXS_PER_SLOT));
+    let phase5 = crqc::compute_time_to_drain(&crqc::DEFAULT_TARGET_TIERS, &rec_scheme, rec_cap);
+    crqc::print_report(&phase5);
+
     let report = FullSimReport {
         cpu_model,
         logical_cores,
@@ -835,6 +845,7 @@ fn main() {
         phase3_adversarial: phase3_report,
         wire_matrix,
         scheme_benchmarks,
+        phase5_time_to_drain: phase5,
     };
 
     let json_path = "qday_sim_results.json";
