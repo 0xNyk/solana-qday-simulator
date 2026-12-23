@@ -9,12 +9,12 @@
 
 ## 1. Executive Summary
 
-This compiled Rust `--release` harness proves the full 4-phase SIMD-0782 Q-Day cutover lifecycle end-to-end using real NIST post-quantum cryptographic crates (**FIPS 204 ML-DSA-44** via `fips204 0.4`, **FIPS 206 FN-DSA-512** via `tide-fn-dsa 0.5.0`, and **FIPS 205 SLH-DSA-SHA2-128s** via `fips205 0.5.0`) alongside **Ed25519** (`ed25519-dalek 2.2`).
+This compiled Rust `--release` harness simulates the full 4-phase SIMD-0782 Q-Day cutover on one machine using real NIST post-quantum cryptographic crates (**FIPS 204 ML-DSA-44** via `fips204 0.4`, **FIPS 206 FN-DSA-512** via `tide-fn-dsa 0.5.0`, and **FIPS 205 SLH-DSA-SHA2-128s** via `fips205 0.5.0`) alongside **Ed25519** (`ed25519-dalek 2.2`).
 
 - **Phase 1 (Pre-Q-Day State):** 5 legacy Ed25519 account fixtures (Native SOL wallet, SPL Token USDC ATA, Token-2022 TransferFee ATA, Stake Account, BPF Loader Upgradeable ProgramData) initialized and committed to `pq-key-registry` PDAs. Pre-Q-Day Ed25519 verification passed **5/5 (100.0%)**.
-- **Phase 2 (Snapshot and Cutover):** Ledger state frozen at snapshot slot `400,000,000` (SHA-256 state hash `04754b3ffd5b90abfb2c6faf4cdcc695db32d559ea5bbe17e830adb09db09e2e`) and Q-Day gates activated (`disable_ed25519_sigverify = true`, `enable_pq_registry_recovery = true`).
+- **Phase 2 (Snapshot and Cutover):** Simulated ledger state frozen at snapshot slot `400,000,000` (SHA-256 state hash `04754b3ffd5b90abfb2c6faf4cdcc695db32d559ea5bbe17e830adb09db09e2e`) and Q-Day gates activated (`disable_ed25519_sigverify = true`, `enable_pq_registry_recovery = true`).
 - **Phase 3 (Adversarial DoS Protection):** **1,000/1,000 (100.0%)** adversarial transactions rejected post-Q-Day. All **800** Stage-1 attacks (400 valid Ed25519 drain txs, 200 forged PQ sigs, 200 invalid Merkle proof depths) triggered **0 AccountsDB lookups**. Only the **200** cryptographically valid PQ signatures with unregistered Merkle roots reached Stage 2 and were cleanly rejected on `RegistryRootMismatch` (200 AccountsDB lookups).
-- **Phase 4 (Live Recovery and Benchmarks):** All **5/5** account types were fully swept or authority-rotated to native SIMD-0759 PQ addresses under every scheme, post-recovery ledger invariants passed **100%**, and replay-protection nonce checks blocked **5/5 (100%)** replayed recovery transactions per scheme.
+- **Phase 4 (Simulated Recovery and Benchmarks):** All **5/5** account types were fully swept or authority-rotated to native SIMD-0759 PQ addresses under every scheme, post-recovery ledger invariants passed **100%**, and replay-protection nonce checks blocked **5/5 (100%)** replayed recovery transactions per scheme.
 
 ## 2. Phase 3: Adversarial and Stateful DoS Scorecard
 

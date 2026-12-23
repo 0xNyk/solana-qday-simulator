@@ -1,13 +1,13 @@
 # solana-qday-simulator
 
-Reproducible compiled Rust (`--release`) simulator proving **SIMD-0782** and `apfitzge/agave#23` (Q-Day Ed25519 cutover and two-stage DoS-safe post-quantum account recovery) end-to-end.
+Reproducible compiled Rust (`--release`) local simulator of **SIMD-0782** and `apfitzge/agave#23` (Q-Day Ed25519 cutover and two-stage DoS-safe post-quantum account recovery), end to end. It isn't a validator or a network test.
 
 ## What It Simulates
 
 1. **Phase 1 (Pre-Q-Day State and Registry Commitment):** Initializes 5 legacy Ed25519 Solana account fixtures (Native SOL wallet, SPL Token USDC ATA, Token-2022 TransferFee ATA, Stake Account, BPF Loader Upgradeable ProgramData), commits 32-leaf SHA-256 Merkle roots (`TREE_HEIGHT = 5`) into `pq-key-registry` PDAs, and verifies pre-Q-Day Ed25519 transactions succeed 100% (5/5).
 2. **Phase 2 (Snapshot and Q-Day Cutover):** Computes a deterministic SHA-256 ledger snapshot hash at slot `400,000,000` and flips `disable_ed25519_sigverify = true` and `enable_pq_registry_recovery = true`.
 3. **Phase 3 (Adversarial DoS Verification):** Replays 1,000 post-Q-Day attack transactions (400 Ed25519 drains, 200 forged PQ signatures, 200 invalid Merkle proof depths, 200 valid PQ signatures with wrong Merkle roots) and verifies 100% rejection with **0 AccountsDB lookups** on all 800 Stage-1 drops.
-4. **Phase 4 (Live Recovery Sweeps and Benchmarks):** Executes full SOL/SPL/Token-2022 sweeps and Stake/BPF Upgradeable authority rotations across **ML-DSA-44 (FIPS 204)**, **FN-DSA-512 (FIPS 206)**, and **SLH-DSA-SHA2-128s (FIPS 205)**, tests 8 KB vs 12 KB TxV2 wire caps, verifies post-recovery ledger invariants and replay-protection nonces, and benchmarks single-thread and 8-core parallel throughput (200ms slots).
+4. **Phase 4 (Simulated Recovery Sweeps and Benchmarks):** Executes full SOL/SPL/Token-2022 sweeps and Stake/BPF Upgradeable authority rotations across **ML-DSA-44 (FIPS 204)**, **FN-DSA-512 (FIPS 206)**, and **SLH-DSA-SHA2-128s (FIPS 205)**, tests 8 KB vs 12 KB TxV2 wire caps, verifies post-recovery ledger invariants and replay-protection nonces, and benchmarks single-thread and 8-core parallel throughput (200ms slots).
 
 ## Quick Start
 
