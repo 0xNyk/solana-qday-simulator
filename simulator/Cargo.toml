@@ -4,9 +4,9 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-agave-feature-set = { path = "/workspace/agave-pq-qday/feature-set", features = ["agave-unstable-api"] }
-solana-runtime-transaction = { path = "/workspace/agave-pq-qday/runtime-transaction", features = ["agave-unstable-api"] }
-solana-pq-key-registry-interface = { path = "/workspace/solana-pq-track1-qday-simulator/pq-key-registry-v2/interface", features = ["alloc", "wincode"] }
+agave-feature-set = { git = "https://github.com/apfitzge/agave", rev = "cb8107dbb875749fee43666d5d447db5c2166d11", features = ["agave-unstable-api"] }
+solana-runtime-transaction = { git = "https://github.com/apfitzge/agave", rev = "cb8107dbb875749fee43666d5d447db5c2166d11", features = ["agave-unstable-api"] }
+solana-pq-key-registry-interface = { path = "../pq-key-registry-v2/interface", features = ["alloc", "wincode"] }
 solana-hash = "4.7.0"
 solana-pubkey = { version = "4.4.0", features = ["rand"] }
 solana-ml-dsa-keypair = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "68650ae75301f169e060698457594c9339b1bb4f" }

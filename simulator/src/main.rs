@@ -462,9 +462,15 @@ fn main() {
         },
     };
 
-    let out_path = "/workspace/solana-pq-track1-qday-simulator/qday-simulation-results.json";
+    // Write next to the repository root by default; override with QDAY_SIMULATION_OUT.
+    let out_path = std::env::var("QDAY_SIMULATION_OUT").unwrap_or_else(|_| {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../qday-simulation-results.json")
+            .to_string_lossy()
+            .into_owned()
+    });
     let json = serde_json::to_string_pretty(&report).unwrap();
-    std::fs::write(out_path, &json).unwrap();
+    std::fs::write(&out_path, &json).unwrap();
     println!("Wrote Q-Day simulation telemetry to {out_path}");
     println!("{json}");
 }
