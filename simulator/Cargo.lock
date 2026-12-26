@@ -5,6 +5,7 @@ version = 4
 [[package]]
 name = "agave-feature-set"
 version = "5.0.0-alpha.2"
+source = "git+https://github.com/apfitzge/agave?rev=cb8107dbb875749fee43666d5d447db5c2166d11#cb8107dbb875749fee43666d5d447db5c2166d11"
 dependencies = [
  "ahash",
  "solana-epoch-schedule",
@@ -1103,6 +1104,7 @@ dependencies = [
 [[package]]
 name = "solana-builtins-default-costs"
 version = "5.0.0-alpha.2"
+source = "git+https://github.com/apfitzge/agave?rev=cb8107dbb875749fee43666d5d447db5c2166d11#cb8107dbb875749fee43666d5d447db5c2166d11"
 dependencies = [
  "agave-feature-set",
  "ahash",
@@ -1126,6 +1128,7 @@ dependencies = [
 [[package]]
 name = "solana-compute-budget"
 version = "5.0.0-alpha.2"
+source = "git+https://github.com/apfitzge/agave?rev=cb8107dbb875749fee43666d5d447db5c2166d11#cb8107dbb875749fee43666d5d447db5c2166d11"
 dependencies = [
  "solana-fee-structure",
  "solana-program-runtime",
@@ -1134,6 +1137,7 @@ dependencies = [
 [[package]]
 name = "solana-compute-budget-instruction"
 version = "5.0.0-alpha.2"
+source = "git+https://github.com/apfitzge/agave?rev=cb8107dbb875749fee43666d5d447db5c2166d11#cb8107dbb875749fee43666d5d447db5c2166d11"
 dependencies = [
  "agave-feature-set",
  "solana-borsh",
@@ -1458,6 +1462,7 @@ dependencies = [
 [[package]]
 name = "solana-program-runtime"
 version = "5.0.0-alpha.2"
+source = "git+https://github.com/apfitzge/agave?rev=cb8107dbb875749fee43666d5d447db5c2166d11#cb8107dbb875749fee43666d5d447db5c2166d11"
 dependencies = [
  "base64 0.23.1",
  "itertools",
@@ -1540,6 +1545,7 @@ dependencies = [
 [[package]]
 name = "solana-runtime-transaction"
 version = "5.0.0-alpha.2"
+source = "git+https://github.com/apfitzge/agave?rev=cb8107dbb875749fee43666d5d447db5c2166d11#cb8107dbb875749fee43666d5d447db5c2166d11"
 dependencies = [
  "agave-feature-set",
  "agave-transaction-view",
@@ -1717,6 +1723,7 @@ dependencies = [
 [[package]]
 name = "solana-svm-callback"
 version = "5.0.0-alpha.2"
+source = "git+https://github.com/apfitzge/agave?rev=cb8107dbb875749fee43666d5d447db5c2166d11#cb8107dbb875749fee43666d5d447db5c2166d11"
 dependencies = [
  "solana-account",
  "solana-clock",
@@ -1727,10 +1734,12 @@ dependencies = [
 [[package]]
 name = "solana-svm-feature-set"
 version = "5.0.0-alpha.2"
+source = "git+https://github.com/apfitzge/agave?rev=cb8107dbb875749fee43666d5d447db5c2166d11#cb8107dbb875749fee43666d5d447db5c2166d11"
 
 [[package]]
 name = "solana-svm-log-collector"
 version = "5.0.0-alpha.2"
+source = "git+https://github.com/apfitzge/agave?rev=cb8107dbb875749fee43666d5d447db5c2166d11#cb8107dbb875749fee43666d5d447db5c2166d11"
 dependencies = [
  "log",
 ]
@@ -1738,10 +1747,12 @@ dependencies = [
 [[package]]
 name = "solana-svm-measure"
 version = "5.0.0-alpha.2"
+source = "git+https://github.com/apfitzge/agave?rev=cb8107dbb875749fee43666d5d447db5c2166d11#cb8107dbb875749fee43666d5d447db5c2166d11"
 
 [[package]]
 name = "solana-svm-timings"
 version = "5.0.0-alpha.2"
+source = "git+https://github.com/apfitzge/agave?rev=cb8107dbb875749fee43666d5d447db5c2166d11#cb8107dbb875749fee43666d5d447db5c2166d11"
 dependencies = [
  "eager",
  "enum-iterator",
@@ -1764,6 +1775,7 @@ dependencies = [
 [[package]]
 name = "solana-svm-type-overrides"
 version = "5.0.0-alpha.2"
+source = "git+https://github.com/apfitzge/agave?rev=cb8107dbb875749fee43666d5d447db5c2166d11#cb8107dbb875749fee43666d5d447db5c2166d11"
 dependencies = [
  "rand 0.9.5",
 ]
@@ -1850,6 +1862,7 @@ dependencies = [
 [[package]]
 name = "solana-transaction-context"
 version = "5.0.0-alpha.2"
+source = "git+https://github.com/apfitzge/agave?rev=cb8107dbb875749fee43666d5d447db5c2166d11#cb8107dbb875749fee43666d5d447db5c2166d11"
 dependencies = [
  "solana-account",
  "solana-instruction 4.0.0",
